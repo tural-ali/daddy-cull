@@ -33,7 +33,7 @@ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="96" height="54"><rect 
   await page.goto(`${base}/on/09-30`);
   const copies=page.locator('.xcopy');
   await copies.waitFor();
-  assert.match((await copies.locator('.xmeta').innerText()).replace(/\s+/g,' '),/Same footage 2 copies · only the metadata differs · 108\.1 MB reclaimable/);
+  assert.match((await copies.locator('.xmeta').innerText()).replace(/\s+/g,' '),/Same footage 2 copies · only the metadata differs · 108\.1 MB reclaimable Keeps IMG_2208 \(2\)\.MOV because it records where it was taken and the other copy does not$/);
   const rows=copies.locator('.xtable tbody tr');
   assert.deepEqual(await rows.evaluateAll(nodes=>nodes.map(node=>[Number(node.dataset.asset),node.className])),[[101,'binned'],[102,'keeper']],'the copy that knows the place is kept');
   assert.equal(await rows.nth(0).locator('.dupeflag').innerText(),'no location');

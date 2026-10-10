@@ -14,9 +14,14 @@ const export_=clip(202,'IMG_9055 (2022-07-03).MOV',305050689,{retagged:true,side
 const second=clip(203,'IMG_9055 (2).MOV',305046684,{sidecars:none});
 const encoded=clip(211,'IMG_9056.mp4',20000000,{converted:true,sidecars:none});
 const original=clip(212,'IMG_9056 (1).mp4',20000100,{located:false,sidecars:none});
+// Two HandBrake copies, where the plainer name had its place and date put
+// back after the encode, which reads as rewritten metadata.
+const placed=clip(221,'IMG_9057.mp4',72047228,{converted:true,retagged:true,sidecars:none});
+const bare=clip(222,'IMG_9057 (2).mp4',72043008,{converted:true,located:false,sidecars:none});
 const groups=[
   {hash:'footage:aa',proof:'footage',size:camera.size+4005,reclaimable:2*camera.size,members:[second,export_,camera]},
   {hash:'footage:bb',proof:'footage',size:original.size,reclaimable:encoded.size,members:[encoded,original]},
+  {hash:'footage:cc',proof:'footage',size:placed.size,reclaimable:bare.size,members:[bare,placed]},
 ];
 const base=(process.env.APP_URL||'http://127.0.0.1:8842').replace(/\/$/,'');
 const svg='<svg xmlns="http://www.w3.org/2000/svg" width="96" height="54"><rect width="96" height="54" fill="#4d6f94"/></svg>';
@@ -34,7 +39,7 @@ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="96" height="54"><rect 
   });
   await page.goto(`${base}/duplicates`);
   const sets=page.locator('.dupegroup');
-  await sets.nth(1).waitFor();
+  await sets.nth(2).waitFor();
   const kept=set=>set.locator('.dupetile.keeper .dupelabel > span:first-child').innerText();
   const flags=async set=>Object.fromEntries(await set.locator('.dupetile').evaluateAll(tiles=>tiles.map(tile=>[tile.querySelector('.dupelabel > span').textContent,[...tile.querySelectorAll('.dupeflag')].map(flag=>flag.textContent)])));
 
@@ -47,6 +52,10 @@ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="96" height="54"><rect 
   assert.equal(await kept(converted),'IMG_9056 (1).mp4','the original is kept over the HandBrake copy, place or not');
   assert.deepEqual(await flags(converted),{'IMG_9056.mp4':['HandBrake'],'IMG_9056 (1).mp4':['no location']});
   assert.match(await converted.getByRole('button',{name:'Merge 2 copies'}).getAttribute('title'),/because the other copy was encoded again by HandBrake, and this one was not/);
+  const twice=sets.filter({hasText:'IMG_9057.mp4'});
+  assert.equal(await kept(twice),'IMG_9057.mp4','between two HandBrake copies the one that records its place is kept, rewritten metadata or not');
+  assert.deepEqual(await flags(twice),{'IMG_9057 (2).mp4':['HandBrake','no location'],'IMG_9057.mp4':['HandBrake']});
+  assert.match(await twice.getByRole('button',{name:'Merge 2 copies'}).getAttribute('title'),/because it records where it was taken and the other copy does not/);
   if(process.env.SHOTS_DIR)await page.screenshot({path:`${process.env.SHOTS_DIR}/keeper-origin.png`,fullPage:true});
   await browser.close();
   console.log('keeper origin: ok');

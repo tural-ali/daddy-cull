@@ -4,7 +4,7 @@ import {Lightbox,type LightboxItem} from './Lightbox';
 import {Kbd,keyProps,tipProps} from './keys';
 import {useShownPath} from './libraryPath';
 import type {DuplicateGroup} from './Today';
-import {flagsOf} from './Duplicates';
+import {flagsOf,pick,why} from './Duplicates';
 
 type Member=DuplicateGroup['members'][number];
 
@@ -62,12 +62,15 @@ export function CopyGroup({group,keeperID,saving,onChoose,onResolve}:{group:Dupl
     detail:`${formatOf(member)} · ${bytes(member.size)} · ${taken(member.capturedAt)} · ${shown(folderOf(member.path))}`,day:`/day/${member.day}`}));
   const others=group.members.length-1;
   const footage=group.proof==='footage',exposure=group.proof==='exposure';
+  // Why the ticked copy is the one to keep, as the Duplicates page says it,
+  // so the tick never looks arbitrary; a copy the reviewer ticked says so.
+  const reason=exposure?null:<span className="xwhy">Keeps <em>{fileName(keeper.path)}</em> because {keeper.id===pick(group.members,'clean').id?why(keeper,group.members,'clean'):'you picked it'}</span>;
   return <div className="xgroup xcopy">
     {footage
-      ?<p className="xmeta"><span className="b same" title="The pictures and sound are identical, byte for byte, and play the same way. Only the metadata differs, such as dates, names or where it is kept in the file.">Same footage</span>{group.members.length} copies · only the metadata differs · <strong>{bytes(group.reclaimable)}</strong> reclaimable</p>
+      ?<p className="xmeta"><span className="b same" title="The pictures and sound are identical, byte for byte, and play the same way. Only the metadata differs, such as dates, names or where it is kept in the file.">Same footage</span>{group.members.length} copies · only the metadata differs · <strong>{bytes(group.reclaimable)}</strong> reclaimable {reason}</p>
       :exposure
         ?<p className="xmeta"><span className="b same" title="Both files record the same moment, to a fraction of a second, from the same camera: one shot, saved as HEIC and as JPEG. The JPEG is often the copy made for sharing.">Same shot</span>{group.members.map(formatOf).join(' and ')} · <strong>{bytes(group.reclaimable)}</strong> reclaimable</p>
-        :<p className="xmeta">{group.members.length} identical copies · {bytes(group.size)} each · <strong>{bytes(group.reclaimable)}</strong> reclaimable</p>}
+        :<p className="xmeta">{group.members.length} identical copies · {bytes(group.size)} each · <strong>{bytes(group.reclaimable)}</strong> reclaimable {reason}</p>}
     <div className="xbody">
       {/* The copies are byte-identical, hold the same footage, or are one
           shot, so one preview is every copy's. */}
