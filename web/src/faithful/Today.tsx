@@ -596,11 +596,14 @@ export function Today({initial}:{initial:TodayData}){
   // takes it out rather than opening it.
   const allShown=shown.length>0&&chosen.length===shown.length;
   const allFavourite=picking&&chosen.every(asset=>asset.favourite);
+  const allKept=picking&&chosen.every(asset=>asset.status==='keep');
   const allRemoved=picking&&chosen.every(asset=>asset.status==='cull');
   const many=chosen.length===1?fileName(chosen[0]):`${chosen.length.toLocaleString()} photos`;
   useSelectionBar({count:chosen.length,busy:saving,clear:picks.clear,actions:[
     {label:allShown?'Deselect all':`Select all ${shown.length.toLocaleString()}`,icon:'select_all',keys:'Mod+A',onClick:()=>allShown?picks.clear():picks.all()},
     {label:'Rotate clockwise',icon:'rotate_right',keys:']',onClick:()=>turn(chosen,1)},
+    {label:allKept?'Undo keep':'Keep',icon:'check_circle',filled:allKept,keys:'K',
+      onClick:()=>void saveMany(chosen,asset=>({id:asset.id,status:allKept?'unreviewed':'keep',favourite:asset.favourite}),`${allKept?'cleared':'kept'} ${many}`).then(done=>{if(done&&!allKept)picks.clear()})},
     {label:allFavourite?'Remove from favourites':'Favourite',icon:'favorite',filled:allFavourite,keys:'F',
       onClick:()=>void saveMany(chosen,asset=>({id:asset.id,status:asset.status==='cull'?'unreviewed':asset.status,favourite:!allFavourite}),`${allFavourite?'unfavourited':'favourited'} ${many}`)},
     {label:allRemoved?'Undo remove':'Remove',icon:allRemoved?'restore_from_trash':'delete',keys:'X',danger:!allRemoved,

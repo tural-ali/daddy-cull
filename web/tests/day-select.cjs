@@ -78,7 +78,7 @@ const picture='<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300">
   assert.equal(await page.getByRole('dialog',{name:'Photo review'}).count(),0,'a click adds the tile rather than opening it');
   assert.equal(await tick(2).getAttribute('aria-checked'),'true');
   assert.match(await bar.innerText(),/2 selected/);
-  for(const name of ['Rotate clockwise','Favourite','Remove'])await bar.getByRole('button',{name}).waitFor();
+  for(const name of ['Rotate clockwise','Keep','Favourite','Remove'])await bar.getByRole('button',{name}).waitFor();
   await page.waitForTimeout(300);
   assert.ok((await tile(2).locator('.actual-media').boundingBox()).width<(await tile(2).boundingBox()).width-10,'a picked tile draws its picture inside a frame');
   if(shots)await page.screenshot({path:`${shots}/day-select-bar.png`,clip:{x:0,y:0,width:1280,height:520}});
@@ -113,14 +113,27 @@ const picture='<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300">
   assert.deepEqual(turns[1],{ids:[1,2],quarters:-1});
   await page.waitForFunction(()=>!document.querySelector('main figure[data-asset="1"]')?.dataset.turn);
 
-  // Remove both from the bar, and the selection ends.
-  await bar.getByRole('button',{name:'Remove'}).click();
+  // Keep both from the bar, one step to undo, and the selection ends as a
+  // decision made on it does.
+  await bar.getByRole('button',{name:'Keep'}).click();
   await wait(batches,3);
-  assert.deepEqual(batches[2].map(change=>[change.assetId,change.status]),[[1,'cull'],[2,'cull']]);
+  assert.deepEqual(batches[2].map(change=>[change.assetId,change.status]),[[1,'keep'],[2,'keep']]);
   await bar.waitFor({state:'detached'});
   await page.keyboard.press('Meta+z');
   await wait(batches,4);
-  assert.deepEqual(batches[3].map(change=>[change.assetId,change.status]),[[1,'unreviewed'],[2,'unreviewed']]);
+  assert.deepEqual(batches[3].map(change=>[change.assetId,change.status]),[[1,'unreviewed'],[2,'unreviewed']],'one undo clears both keeps');
+  await tick(1).click();
+  await bar.waitFor();
+  await tile(2).click();
+  await bar.getByRole('button',{name:'Keep'}).waitFor();
+  // Remove both from the bar, and the selection ends.
+  await bar.getByRole('button',{name:'Remove'}).click();
+  await wait(batches,5);
+  assert.deepEqual(batches[4].map(change=>[change.assetId,change.status]),[[1,'cull'],[2,'cull']]);
+  await bar.waitFor({state:'detached'});
+  await page.keyboard.press('Meta+z');
+  await wait(batches,6);
+  assert.deepEqual(batches[5].map(change=>[change.assetId,change.status]),[[1,'unreviewed'],[2,'unreviewed']]);
 
   // Esc ends a selection without doing anything.
   await tile(3).hover();
