@@ -106,6 +106,9 @@ type TodayYear struct {
 	// Fresh counts this year's files that arrived after it was reviewed and
 	// still wait; each one is marked New.
 	Fresh int `json:"fresh,omitempty"`
+	// Groups are the day's runs of photos that are likely one moment, a
+	// burst or pictures that look alike, each with a suggested keeper.
+	Groups []DayGroup `json:"groups,omitempty"`
 }
 
 // TodayData is a calendar date with its files from every year, as the Today
@@ -369,6 +372,13 @@ func (s *Store) Today(ctx context.Context, md string) (TodayData, error) {
 		return data, err
 	}
 	if err := s.markHints(ctx, all); err != nil {
+		return data, err
+	}
+	years := make([]*TodayYear, 0, len(data.Years))
+	for index := range data.Years {
+		years = append(years, &data.Years[index])
+	}
+	if err := s.markGroups(ctx, years); err != nil {
 		return data, err
 	}
 	return data, s.markDurations(ctx, all)

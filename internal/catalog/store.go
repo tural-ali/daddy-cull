@@ -231,6 +231,16 @@ CREATE TABLE IF NOT EXISTS photo_similarity (
  blue REAL NOT NULL,
  checked_at INTEGER NOT NULL
 );
+-- How sharp each picture is, as day_groups.go measures it on the same tile
+-- the fingerprint is read from, so a burst can suggest its sharpest shot.
+-- NULL when the tile could not be read; a row read at a size the file no
+-- longer has is read again.
+CREATE TABLE IF NOT EXISTS photo_sharpness (
+ asset_id INTEGER PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+ size_bytes INTEGER NOT NULL,
+ sharpness REAL,
+ checked_at INTEGER NOT NULL
+);
 -- A video's footage, as footage.go reads it: its media data's length, the
 -- hash of how its header plays it, and once another video matches both, the
 -- hash of the footage itself. media_bytes is 0, and playback_hash NULL, for a
