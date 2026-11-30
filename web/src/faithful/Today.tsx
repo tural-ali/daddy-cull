@@ -15,7 +15,7 @@ import {shortLabel,usePageDate} from './DatePicker';
 import {dayName} from './goto';
 import {requestID,sendDecisions} from './decisions';
 import {historyKey,undoKeys,useHistory,type HistoryEntry,type Snapshot} from './history';
-import {touch} from './keys';
+import {Kbd,keyProps,matches as pressed,touch,useDialogKeys} from './keys';
 import {CopiesHeading,CopyGroup} from './CopyGroup';
 import {fileFormat,setPaired,stackFormats,stackLead,stackOf,stackOrder,stacksBehind} from './stacks';
 import {usePageFilters,type SortOption} from './SearchFilters';
@@ -25,9 +25,16 @@ import {Justified,shapeOf,shapeProps,type Box} from './justified';
 import {Pick,usePicks,useSelectionBar} from './selection';
 import {tracked} from '../saving';
 
+/** A run of one day's photos that are likely one moment, a burst or
+ * pictures that look alike, with the files of a stack among its members and
+ * one member suggested to keep, with the reason. */
+export type DayGroup={key:string;members:number[];keeper:number;reason:string;burst?:boolean;alike?:boolean};
 // fresh counts files that reached the archive after the day was reviewed and
 // still wait; each carries new.
-export type TodayYear={day:string;year:number;files:number;bytes:number;status:'pending'|'done';assets:Asset[];fresh?:number};
+export type TodayYear={day:string;year:number;files:number;bytes:number;status:'pending'|'done';assets:Asset[];fresh?:number;groups?:DayGroup[]};
+/** A group as the grid draws it: its photos as tiles, the files behind them
+ * aside, the keeper among them, and a colour to draw it in. */
+type Run={key:string;tiles:Asset[];keeper:Asset;reason:string;burst:boolean;alike:boolean;hue:number};
 export type TodayData={md:string;label:string;previous:string;next:string;years:TodayYear[];memories:number;bytes:number;
   /** The Live Photo videos catalogued as files of their own, each to the photo it plays for. */
   clips?:Record<string,number>};
@@ -93,7 +100,7 @@ async function setProgress(day:string,status:'pending'|'done'){
 
 /** The day's filters, which live in the search bar. One from a group narrows
  * the day to it; two from the same group widen it to either; groups combine. */
-type Filter='favourites'|'videos'|'photos'|'undecided'|'kept'|'removed'|'picks'|'failed';
+type Filter='favourites'|'videos'|'photos'|'undecided'|'kept'|'removed'|'picks'|'failed'|'collapsed';
 const filterChips:{id:Filter;label:string;icon:IconName;group:string;words:string[]}[]=[
   {id:'favourites',label:'Favourites',icon:'favorite',group:'Favourites',words:['favourites','favorites','hearts']},
   {id:'videos',label:'Videos',icon:'videocam',group:'Type',words:['videos','clips','movies']},
@@ -105,6 +112,8 @@ const filterChips:{id:Filter;label:string;icon:IconName;group:string;words:strin
   // across: the two of its judgements that stood apart from chance here.
   {id:'picks',label:'Photos would pick',icon:'star_rate',group:'Apple Photos',words:['picks','pick','memories','apple','photos would pick','good']},
   {id:'failed',label:'Failed shots',icon:'broken_image',group:'Apple Photos',words:['failed','failed shots','bad','blurred','apple']},
+  // A day of bursts read as decisions: one photo per group, its keeper.
+  {id:'collapsed',label:'One per group',icon:'layers',group:'Groups',words:['one per group','groups','collapse','burst','bursts','alike','similar']},
 ];
 const filterKey='cull.day-filters';
 const filterStatus:Record<'undecided'|'kept'|'removed',Status>={undecided:'unreviewed',kept:'keep',removed:'cull'};
@@ -116,8 +125,9 @@ function savedFilters():Filter[]{
     return Array.isArray(value)?value.filter((item):item is Filter=>filterChips.some(chip=>chip.id===item)):[];
   }catch{return []}
 }
-function matches(asset:Asset,filters:ReadonlySet<Filter>):boolean{
+function matches(asset:Asset,filters:ReadonlySet<Filter>,run?:Run):boolean{
   if(filters.has('favourites')&&!asset.favourite)return false;
+  if(filters.has('collapsed')&&run&&run.keeper.id!==asset.id)return false;
   const videos=filters.has('videos'),photos=filters.has('photos');
   if((videos||photos)&&!(videos&&asset.kind==='video'||photos&&asset.kind!=='video'))return false;
   const picks=filters.has('picks'),failed=filters.has('failed');
@@ -209,6 +219,22 @@ export function Today({initial}:{initial:TodayData}){
   const hidden=useMemo(()=>new Set([...behind.values()].flat().map(file=>file.id)),[behind]);
   const tiles=useMemo(()=>hidden.size===0?assets:assets.filter(asset=>!hidden.has(asset.id)),[assets,hidden]);
   const session=useReviewSession(tiles,location.pathname.replace(/\/photo\/[^/]+$/,''),viewer,photo.show,photo.close);
+  // The server's groups as runs of tiles: a file behind another counts as
+  // the photo that stands for it, and a group with one tile left is none.
+  const runs=useMemo(()=>{
+    const face=(id:number)=>hidden.has(id)?[...behind].find(([,files])=>files.some(file=>file.id===id))?.[0]??id:id;
+    const byID=new Map(tiles.map(tile=>[tile.id,tile]));
+    const list:Run[]=[];
+    const of=new Map<number,Run>();
+    for(const year of shownYears)for(const group of year.groups??[]){
+      const members=[...new Set(group.members.map(face))].map(id=>byID.get(id)).filter(tile=>tile!==undefined);
+      if(members.length<2)continue;
+      const run:Run={key:group.key,tiles:members,keeper:byID.get(face(group.keeper))??members[0],reason:group.reason,burst:!!group.burst,alike:!!group.alike,hue:list.length%5};
+      list.push(run);
+      members.forEach(member=>of.set(member.id,run));
+    }
+    return {list,of};
+  },[shownYears,tiles,behind,hidden]);
   const [filters,setFilters]=useState<ReadonlySet<Filter>>(()=>new Set(savedFilters()));
   function saveFilters(next:ReadonlySet<Filter>){
     setFilters(next);
@@ -221,7 +247,7 @@ export function Today({initial}:{initial:TodayData}){
   }
   // What the chips leave: the grid, the arrow keys and the viewer all walk
   // this list, so a filtered day reviews as one.
-  const shown=useMemo(()=>filters.size===0?tiles:tiles.filter(asset=>matches(asset,filters)),[tiles,filters]);
+  const shown=useMemo(()=>filters.size===0?tiles:tiles.filter(asset=>matches(asset,filters,runs.of.get(asset.id))),[tiles,filters,runs]);
   const shownIDs=useMemo(()=>new Set(shown.map(asset=>asset.id)),[shown]);
   const doneYears=years.filter(year=>year.status==='done').length;
   const dateDone=years.length>0&&doneYears===years.length;
@@ -307,6 +333,24 @@ export function Today({initial}:{initial:TodayData}){
       return false;
     }finally{setSaving(false)}
   }
+  /** Keeps each run's suggested keeper and removes the rest of it, with
+   * their stacks, as one step to undo. */
+  function settle(chosen:Run[],label:string){
+    const kept=new Set(chosen.map(run=>run.keeper.id));
+    return saveMany(chosen.flatMap(run=>run.tiles),asset=>({id:asset.id,status:kept.has(asset.id)?'keep':'cull',favourite:asset.favourite}),label);
+  }
+  // Keeping every keeper on the day asks first, with the counts.
+  const [askKeepers,setAskKeepers]=useState(false);
+  const askDialog=useRef<HTMLDialogElement>(null);
+  useDialogKeys(askDialog);
+  useEffect(()=>{
+    const element=askDialog.current;
+    if(!element)return;
+    if(askKeepers&&!element.open)element.showModal();
+    if(!askKeepers&&element.open)element.close();
+  },[askKeepers]);
+  const unsettled=runs.list.filter(run=>run.tiles.some(tile=>tile!==run.keeper&&tile.status!=='cull'));
+  const toRemove=unsettled.reduce((sum,run)=>sum+run.tiles.filter(tile=>tile!==run.keeper&&tile.status!=='cull').length,0);
   // Turns are sent one after another, so they land in the order pressed, and
   // the server's answer is only shown once the last is in, so a quick second
   // press never flicks back.
@@ -495,12 +539,26 @@ export function Today({initial}:{initial:TodayData}){
   const place=useMemo(()=>new Map(shown.map((asset,index)=>[asset.id,index])),[shown]);
   const chosen=shown.filter(asset=>picks.picked.has(asset.id));
   const picking=chosen.length>0;
-  const decideKey=useEffectEvent((asset:Asset,key:string)=>{
+  // The run a photo is compared with when the viewer opens on it from G.
+  const [compareRun,setCompareRun]=useState<string|null>(null);
+  const decideKey=useEffectEvent((asset:Asset,event:KeyboardEvent)=>{
+    const run=runs.of.get(asset.id);
+    if(pressed(event,'Shift+K')){
+      if(run)void settle([run],`kept ${fileName(run.keeper)} of ${run.tiles.length} ${run.burst?'in a burst':'alike'}`);
+      return;
+    }
+    if(pressed(event,'G')){
+      if(run){setCompareRun(run.key);setSelected(run.keeper.id);photo.show(run.keeper.id)}
+      return;
+    }
+    const key=event.key.toLowerCase();
     if(key==='x')save(asset,asset.status==='cull'?'unreviewed':'cull');
     if(key==='f')save(asset,asset.status==='cull'?'unreviewed':asset.status,!asset.favourite);
   });
-  useEffect(()=>{
-    function key(event:KeyboardEvent){
+  // The listener is registered once and reads the page's state as it is
+  // when the key arrives, so a key pressed right after an arrow moved the
+  // place never lands in a listener that has not yet learnt of the move.
+  const gridKey=useEffectEvent((event:KeyboardEvent)=>{
       // A copy opened full size from a duplicate group has the keys to itself.
       if(viewer!==null||document.documentElement.classList.contains('rv-open')||event.ctrlKey||event.metaKey||event.altKey||event.target instanceof HTMLButtonElement||typing(event.target))return;
       // A selection's keys are the selection bar's.
@@ -521,12 +579,14 @@ export function Today({initial}:{initial:TodayData}){
       }else if(!event.repeat&&selected!==null){
         const asset=shown.find(item=>item.id===selected);
         if(!asset)return;
-        decideKey(asset,event.key.toLowerCase());
+        decideKey(asset,event);
       }
-    }
+  });
+  useEffect(()=>{
+    const key=(event:KeyboardEvent)=>gridKey(event);
     window.addEventListener('keydown',key);
     return()=>window.removeEventListener('keydown',key);
-  },[shown,selected,saving,viewer,picking]);
+  },[]);
 
   // Opening a date is seeing what newly arrived on it: the files keep their
   // badge while the page is open, and the date loses its red dot. A report
@@ -568,6 +628,7 @@ export function Today({initial}:{initial:TodayData}){
     return [...behind].find(([,files])=>files.some(file=>file.id===still))?.[0]??still;
   };
   const viewing=viewer===null?null:photoOf(viewer);
+  useEffect(()=>{if(viewing===null)setCompareRun(null)},[viewing]);
   // Opened from a filtered grid, the viewer walks the files the filter shows,
   // as the grid does: a choice that takes a file out of the filter takes it
   // out of the walk too, once the viewer has moved off it, and nothing the
@@ -587,7 +648,9 @@ export function Today({initial}:{initial:TodayData}){
   const inView=onScreen===null?viewing:photoOf(onScreen);
   const walked=useMemo(()=>session.ids?tiles.filter(asset=>session.ids!.includes(asset.id)):filtered?tiles.filter(asset=>asset.id===inView||shownIDs.has(asset.id)):tiles,[tiles,filtered,inView,shownIDs,session.ids]);
   usePageFilters(assets.length>0?{
-    options:filterChips.map(chip=>({...chip,on:filters.has(chip.id),count:tiles.filter(asset=>matches(asset,new Set([chip.id]))).length})),
+    // Filters a day has nothing for stay out of the menu: Apple Photos'
+    // marks on a day Photos has not scored, groups on a day without any.
+    options:filterChips.filter(chip=>chip.group==='Apple Photos'?tiles.some(asset=>asset.hint):chip.id!=='collapsed'||runs.list.length>0).map(chip=>({...chip,on:filters.has(chip.id),count:tiles.filter(asset=>matches(asset,new Set([chip.id]),runs.of.get(asset.id))).length})),
     toggle:id=>toggleFilter(id as Filter),clear:()=>saveFilters(new Set()),
     sort:years.length>1?{options:orders,value:order,set:saveOrder}:undefined,
   }:null);
@@ -596,11 +659,14 @@ export function Today({initial}:{initial:TodayData}){
   // takes it out rather than opening it.
   const allShown=shown.length>0&&chosen.length===shown.length;
   const allFavourite=picking&&chosen.every(asset=>asset.favourite);
+  const allKept=picking&&chosen.every(asset=>asset.status==='keep');
   const allRemoved=picking&&chosen.every(asset=>asset.status==='cull');
   const many=chosen.length===1?fileName(chosen[0]):`${chosen.length.toLocaleString()} photos`;
   useSelectionBar({count:chosen.length,busy:saving,clear:picks.clear,actions:[
     {label:allShown?'Deselect all':`Select all ${shown.length.toLocaleString()}`,icon:'select_all',keys:'Mod+A',onClick:()=>allShown?picks.clear():picks.all()},
     {label:'Rotate clockwise',icon:'rotate_right',keys:']',onClick:()=>turn(chosen,1)},
+    {label:allKept?'Undo keep':'Keep',icon:'check_circle',filled:allKept,keys:'K',
+      onClick:()=>void saveMany(chosen,asset=>({id:asset.id,status:allKept?'unreviewed':'keep',favourite:asset.favourite}),`${allKept?'cleared':'kept'} ${many}`).then(done=>{if(done&&!allKept)picks.clear()})},
     {label:allFavourite?'Remove from favourites':'Favourite',icon:'favorite',filled:allFavourite,keys:'F',
       onClick:()=>void saveMany(chosen,asset=>({id:asset.id,status:asset.status==='cull'?'unreviewed':asset.status,favourite:!allFavourite}),`${allFavourite?'unfavourited':'favourited'} ${many}`)},
     {label:allRemoved?'Undo remove':'Remove',icon:allRemoved?'restore_from_trash':'delete',keys:'X',danger:!allRemoved,
@@ -610,7 +676,10 @@ export function Today({initial}:{initial:TodayData}){
     if(picks.tap(place.get(asset.id)??0,extend))return;
     setSelected(asset.id);photo.show(asset.id);
   }
-  usePageActions(assets.length>0&&doneYears<years.length?{actions:[{label:`Mark ${initial.label} reviewed`,short:'Mark reviewed',icon:'check',keys:'Shift+R',disabled:saving||queue.pending>0,onClick:()=>void markDate()}]}:null);
+  usePageActions(assets.length>0&&doneYears<years.length?{actions:[
+    ...unsettled.length>0?[{label:`Keep the ${unsettled.length===1?'suggested keeper':`${unsettled.length} suggested keepers`}`,short:'Keep keepers',icon:'task_alt' as const,keys:'Shift+G',disabled:saving||queue.pending>0,onClick:()=>setAskKeepers(true)}]:[],
+    {label:`Mark ${initial.label} reviewed`,short:'Mark reviewed',icon:'check',keys:'Shift+R',disabled:saving||queue.pending>0,onClick:()=>void markDate()},
+  ]}:null);
   return <>
     <section className="dupehead dayhead">
       <h1>{pageLabel}</h1>
@@ -632,20 +701,37 @@ export function Today({initial}:{initial:TodayData}){
       const memories=year.assets.filter(asset=>!hidden.has(asset.id)).length;
       return <section className={`yr${year.status==='done'?' settled':''}`} key={year.day}>
       <div className="yhead"><h2>{year.year}{year.status==='done'&&<span className="tag done">reviewed</span>}{(year.fresh??0)>0&&<span className="tag fresh" title="Reached the archive since this date was last opened"><span className="freshdot" aria-hidden="true"/>{year.fresh!.toLocaleString()} new</span>}</h2><p className="ymeta"><span>{memories.toLocaleString()} {memories===1?'memory':'memories'}{memories!==year.files&&<span className="dim"> from {year.files.toLocaleString()} files</span>}</span><span className="dim">{bytes(year.bytes)}</span></p></div>
-      {year.assets.length===0?<p className="note">Nothing left in this folder.</p>:<YearGrid assets={year.assets.filter(asset=>shownIDs.has(asset.id))} render={(asset,box)=>
+      {year.assets.length===0?<p className="note">Nothing left in this folder.</p>:<YearGrid assets={year.assets.filter(asset=>shownIDs.has(asset.id))} render={(asset,box)=>{
+        const run=runs.of.get(asset.id);
+        const runLabel=run&&`${run.burst?'burst':'alike'} · ${run.tiles.length}`;
+        const runTitle=run&&`${run.tiles.length} photos ${run.burst&&run.alike?'taken within seconds that look alike':run.burst?'taken within seconds':'that look alike'}: ${fileName(run.keeper)} is the suggested keeper, ${run.reason}`;
+        return (
         // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex -- a tile holds its own buttons, so it cannot be one; it is the grid's focus stop and opens on Enter
-        <figure tabIndex={0} className={`mo${asset.favourite?' fav':''}${asset.status!=='unreviewed'?' seen':''}${asset.status==='cull'?' culled':''}${selected===asset.id?' sel':''}${picks.picked.has(asset.id)?' picked':''}`} key={asset.id} data-asset={asset.id} {...shapeProps({key:asset.id,ratio:shapeOf(asset),turn:asset.turn},box)} onClick={event=>openOrPick(asset,event.shiftKey)}
+        <figure tabIndex={0} className={`mo${asset.favourite?' fav':''}${asset.status!=='unreviewed'?' seen':''}${asset.status==='cull'?' culled':''}${selected===asset.id?' sel':''}${picks.picked.has(asset.id)?' picked':''}${run?' grp':''}`} key={asset.id} data-asset={asset.id} {...run?{'data-run':run.hue,'data-group':run.key}:{}} {...shapeProps({key:asset.id,ratio:shapeOf(asset),turn:asset.turn},box)} onClick={event=>openOrPick(asset,event.shiftKey)}
         onFocus={event=>{if(event.target===event.currentTarget)setSelected(asset.id)}}
         onKeyDown={event=>{if(event.target===event.currentTarget&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openOrPick(asset,event.shiftKey)}}}>
         <Media asset={asset}/>
+        {run&&<span className="runbar" aria-hidden="true"/>}
         {liveTile===asset.id&&<video className="actual-media liveclip" src={`/api/media/${asset.id}/live`} autoPlay muted playsInline aria-hidden="true" onEnded={()=>setLiveTile(null)} onError={()=>{setLiveTile(null);setMessage('The Live Photo video could not be played.')}}/>}
         <Pick checked={picks.picked.has(asset.id)} label={`Select ${fileName(asset)}`} onToggle={extend=>picks.toggle(place.get(asset.id)??0,extend)}/>
-        <div className="bdg end">{asset.live&&<button type="button" className="b live" aria-label={liveTile===asset.id?'Stop the Live Photo':'Play the Live Photo'} aria-pressed={liveTile===asset.id} onClick={event=>{event.stopPropagation();setLiveTile(id=>id===asset.id?null:asset.id)}}><Icon name="motion_photos_on" filled={liveTile===asset.id}/>Live</button>}{asset.new&&asset.status==='unreviewed'&&<span className="b new">new</span>}{asset.hint?.keep&&<span className="b pick" title={hintTitle(asset)} aria-label="Photos would pick it for Memories"><Icon name="star_rate" filled/></span>}{asset.hint?.cull&&<span className="b fail" title={hintTitle(asset)} aria-label="Photos marks it a failed shot"><Icon name="broken_image" filled/></span>}{behind.has(asset.id)&&stackFormats(stackOf(asset,behind)).map(format=><span className="b pair" key={format}>{format}</span>)}</div>
+        <div className="bdg end">{asset.live&&<button type="button" className="b live" aria-label={liveTile===asset.id?'Stop the Live Photo':'Play the Live Photo'} aria-pressed={liveTile===asset.id} onClick={event=>{event.stopPropagation();setLiveTile(id=>id===asset.id?null:asset.id)}}><Icon name="motion_photos_on" filled={liveTile===asset.id}/>Live</button>}{asset.new&&asset.status==='unreviewed'&&<span className="b new">new</span>}{asset.hint?.keep&&<span className="b pick" title={hintTitle(asset)} aria-label="Photos would pick it for Memories"><Icon name="star_rate" filled/></span>}{asset.hint?.cull&&<span className="b fail" title={hintTitle(asset)} aria-label="Photos marks it a failed shot"><Icon name="broken_image" filled/></span>}{run&&run.tiles[0]===asset&&<span className="b run" title={runTitle}>{runLabel}</span>}{run&&run.keeper===asset&&<span className="b keeper" title={runTitle} aria-label={`Suggested keeper, ${run.reason}`}>keeper</span>}{behind.has(asset.id)&&stackFormats(stackOf(asset,behind)).map(format=><span className="b pair" key={format}>{format}</span>)}</div>
         <button type="button" className="tfav" disabled={!queue.ready} aria-pressed={asset.favourite} aria-label={asset.favourite?'Remove from favourites':'Favourite'} onClick={event=>{event.stopPropagation();save(asset,asset.status==='cull'?'unreviewed':asset.status,!asset.favourite)}}><Icon name="favorite" filled={asset.favourite}/></button>
         {(asset.duration||asset.kind==='video')&&<span className="dur" aria-label={asset.duration?`Video, ${runningTime(asset.duration)}`:'Video'}>{asset.duration?runningTime(asset.duration):<Icon name="play_circle" filled/>}</span>}
         {asset.status==='cull'&&<div className="undo"><span>Removed</span><button type="button" className="act" disabled={!queue.ready} onClick={event=>{event.stopPropagation();save(asset,'unreviewed')}}>Undo</button></div>}
-      </figure>}/>}
+      </figure>);
+      }}/>}
     </section>})}
+    {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- a click on the backdrop is the mouse's Esc */}
+    <dialog ref={askDialog} className="confirm" aria-labelledby="keepers-title" onClose={event=>{if(!event.currentTarget.open)setAskKeepers(false)}} onClick={event=>{if(event.target===event.currentTarget)setAskKeepers(false)}}>
+      {askKeepers&&<form method="dialog" onSubmit={event=>{event.preventDefault();setAskKeepers(false);void settle(unsettled,unsettled.length===1?`kept ${fileName(unsettled[0].keeper)} of its group`:`kept the keepers of ${unsettled.length} groups`)}}>
+        <h2 id="keepers-title">Keep the suggested keeper of {unsettled.length===1?'the group':`each of the ${unsettled.length} groups`}?</h2>
+        <p>{unsettled.length===1?'The keeper is':`${unsettled.length} keepers are`} kept and the other {toRemove===1?'photo goes':`${toRemove} photos go`} to the Bin, where they can be restored. One undo takes it all back.</p>
+        <div className="confirmacts">
+          <button type="button" className="btn" autoFocus {...keyProps('Escape')} onClick={()=>setAskKeepers(false)}>Cancel<Kbd keys="Escape"/></button>
+          <button type="submit" className="btn danger" {...keyProps('Enter')}>Keep {unsettled.length}, remove {toRemove}<Kbd keys="Enter"/></button>
+        </div>
+      </form>}
+    </dialog>
     {(message||(tip&&assets.length>0&&viewing===null))&&<Snacks>
       {message&&<div className="snack" role="status">{saving?<Busy label={message} state="working"/>:message}</div>}
       {tip&&assets.length>0&&viewing===null&&<div className="snack" role="status">{touch?'Tap a photo to review it. Swipe to the next, pull down to go back, and hold a photo to select it.'
@@ -653,6 +739,11 @@ export function Today({initial}:{initial:TodayData}){
     </Snacks>}
     {cheer&&<Celebration tally={cheer} nextHref={`/on/${initial.next}`} nextLabel={calendarLabel(initial.next)} onClose={()=>setCheer(null)}/>}
     {viewing!==null&&<Viewer assets={walked} initialID={viewing} onClose={photo.close} onMove={moved} sessionControl={session.control} onSave={save} onPatch={patchAsset} onRecord={history.record} onTurn={(asset,quarters)=>turn([asset],quarters)}
+      startComparing={compareRun!==null} compareOf={asset=>{
+        const run=runs.of.get(asset.id);
+        if(!run)return undefined;
+        return {keeper:run.keeper.id,assets:run.tiles.flatMap(tile=>stackOf(tile,behind).map(file=>({...file,comparisonReason:tile===run.keeper?`Suggested keeper: ${run.reason}`:run.burst?'Taken within seconds':'Looks alike'})))};
+      }}
       behindOf={asset=>behind.get(asset.id)} onRemoveFormat={(still,file)=>void removeFormat(still,file)} onSeparate={(still,files)=>{const lead=stackLead([still,...files]);if(lead)void pairing(lead.id,[still,...files].filter(file=>file!==lead).map(file=>file.id),false)}}/>}
   </>;
 }

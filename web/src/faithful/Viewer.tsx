@@ -42,7 +42,10 @@ const flightTime=320;
 /** `behindOf` names the files behind a photo that stands for a RAW and its
  * exports, `onSeparate` shows them as separate photos when they turn out
  * not to belong together, and `onRemoveFormat` removes one of them alone. */
-export function Viewer({assets,initialID,onClose,onSave,onPatch,dayOf,onMove,onRecord,behindOf,onSeparate,onRemoveFormat,onTurn,sessionControl}:{sessionControl?:ReactNode;assets:Asset[];initialID:number;onClose:()=>void;onSave:(asset:Asset,status:Status,favourite?:boolean)=>boolean;onPatch:(id:number,change:Partial<Asset>)=>void;dayOf?:(asset:Asset)=>string;onMove?:(id:number)=>void;onRecord?:(entry:HistoryEntry)=>void;behindOf?:(asset:Asset)=>Asset[]|undefined;onSeparate?:(photo:Asset,files:Asset[])=>void;onRemoveFormat?:(photo:Asset,file:Asset)=>void;onTurn?:(asset:Asset,quarters:number)=>void}){
+/** `compareOf`, when given, names the photos a photo is compared with, as
+ * the day page groups them, in place of the server's search for nearby
+ * shots; `startComparing` opens that comparison as the viewer opens. */
+export function Viewer({assets,initialID,onClose,onSave,onPatch,dayOf,onMove,onRecord,behindOf,onSeparate,onRemoveFormat,onTurn,sessionControl,compareOf,startComparing}:{sessionControl?:ReactNode;assets:Asset[];initialID:number;onClose:()=>void;onSave:(asset:Asset,status:Status,favourite?:boolean)=>boolean;onPatch:(id:number,change:Partial<Asset>)=>void;dayOf?:(asset:Asset)=>string;onMove?:(id:number)=>void;onRecord?:(entry:HistoryEntry)=>void;behindOf?:(asset:Asset)=>Asset[]|undefined;onSeparate?:(photo:Asset,files:Asset[])=>void;onRemoveFormat?:(photo:Asset,file:Asset)=>void;onTurn?:(asset:Asset,quarters:number)=>void;compareOf?:(asset:Asset)=>{assets:Asset[];keeper:number}|undefined;startComparing?:boolean}){
   const onDisk=useShownPath();
   const initialIndex=Math.max(0,assets.findIndex(asset=>asset.id===initialID));
   const [at,setAt]=useState(initialIndex);
@@ -261,7 +264,21 @@ export function Viewer({assets,initialID,onClose,onSave,onPatch,dayOf,onMove,onR
   // A stack's own files are not similar photos to compare with.
   const similar=current?.kind!=='video'?1:(current?.relatedCount??0)-(others?.length??0);
   async function openCompare(){
-    if(!current||similar<1||comparing)return;
+    if(!current||comparing)return;
+    // A group the page already knows needs no search.
+    const given=compareOf?.(current);
+    if(given){
+      compareRequest.current?.abort();
+      const grouped=stacksBehind(given.assets);
+      const hidden=new Set([...grouped.values()].flat().map(file=>file.id));
+      const photos=given.assets.filter(file=>!hidden.has(file.id));
+      setError('');setCompareNotice('');setFinding(false);
+      setSuggested(photos.findIndex(file=>file.id===given.keeper||file.stack?.includes(given.keeper)));
+      setRelated(given.assets);setFocus(Math.max(0,photos.findIndex(file=>file.id===current.id||file.stack?.includes(current.id))));
+      return;
+    }
+    setSuggested(-1);
+    if(similar<1)return;
     compareRequest.current?.abort();
     const controller=new AbortController();compareRequest.current=controller;
     compareDeadline.current=Date.now()+30000;
@@ -278,7 +295,12 @@ export function Viewer({assets,initialID,onClose,onSave,onPatch,dayOf,onMove,onR
     }catch(reason){if(!controller.signal.aborted)setError((reason as Error).message)}
     finally{if(compareRequest.current===controller)setFinding(false)}
   }
+  // The keeper the day page suggests, as an index among the compared
+  // photos, or -1 when the group came from the server's search.
+  const [suggested,setSuggested]=useState(-1);
   function closeCompare(){if(comparing)return;compareRequest.current?.abort();setFinding(false);setRelated(null)}
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- opens once, as the viewer opens
+  useEffect(()=>{if(startComparing)void openCompare()},[]);
   useEffect(()=>()=>{compareRequest.current?.abort()},[current?.id]);
   useEffect(()=>{
     if(!current||!related?.some(file=>file.comparisonPending)||comparing)return;
@@ -486,7 +508,7 @@ export function Viewer({assets,initialID,onClose,onSave,onPatch,dayOf,onMove,onR
     </aside>
     {sessionControl&&<div className="sessionclock">{sessionControl}</div>}
     {finding&&<div className="rvcmp compareempty"><Busy label="Finding nearby shots" size={64}/><button className="btn" onClick={closeCompare}>Cancel comparison</button></div>}
-    {related&&<Compare assets={comparePhotos} focus={focus} onFocus={setFocus} onClose={closeCompare} busy={comparing} pending={related.some(file=>file.comparisonPending)} notice={compareNotice} onRefresh={()=>void openCompare()} onChoose={(mode,keeper)=>void saveGroup(mode,keeper)}/>}
+    {related&&<Compare assets={comparePhotos} focus={focus} onFocus={setFocus} onClose={closeCompare} busy={comparing} pending={related.some(file=>file.comparisonPending)} notice={compareNotice} onRefresh={()=>void openCompare()} onChoose={(mode,keeper)=>void saveGroup(mode,keeper)} suggested={suggested>=0?suggested:undefined}/>}
     {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- a click dismisses the sheet; ? and Esc do the same */}
     {help&&<div className="rvkeys" onClick={()=>setHelp(false)}><table><tbody><tr><td>→ ←</td><td>next / previous</td></tr><tr><td>K</td><td>keep and continue, again to undo</td></tr><tr><td>X</td><td>remove (clears keep and favourite), again to undo</td></tr>{others&&onRemoveFormat&&<tr><td>X then O / X</td><td>remove only the file shown / the whole photo</td></tr>}<tr><td>F</td><td>favourite</td></tr><tr><td>I</td><td>info panel</td></tr><tr><td>Z</td><td>zoom</td></tr>{live&&<tr><td>L</td><td>play the Live Photo, again to stop</td></tr>}{onTurn&&<tr><td>] / [</td><td>rotate clockwise / anticlockwise, in Cull only</td></tr>}<tr><td>H</td><td>hide the controls, again to show them</td></tr><tr><td>C</td><td>compare a group</td></tr>{others&&<tr><td>R</td><td>show the next file of this photo, such as its RAW</td></tr>}<tr><td>{undoKeys.undo} / {undoKeys.redo}</td><td>{onRecord?'undo / redo the last choice':'undo / redo, on the day page'}</td></tr><tr><td>G / Esc / Space</td><td>back to the grid</td></tr><tr><td>?</td><td>this list</td></tr></tbody></table></div>}
     {error&&<div className="toast err">{error}</div>}

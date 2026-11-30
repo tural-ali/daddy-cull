@@ -53,7 +53,7 @@ async function open(browser,viewport={width:1280,height:800},theme='night',store
   await page.goto(`${base}/on/09-07`);
   const guide=page.getByRole('complementary',{name:'How a day works'});
   await guide.waitFor();
-  assert.equal(await guide.locator('li').count(),5);
+  assert.equal(await guide.locator('li').count(),6);
   assert.match(await guide.textContent(),/K\s*K\s*keeps/,'a key is drawn and spoken');
   const help=page.getByRole('button',{name:'How this page works'});
   assert.equal(await help.getAttribute('aria-pressed'),'true');

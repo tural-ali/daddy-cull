@@ -97,6 +97,9 @@ const playing=page=>page.evaluate(()=>document.getAnimations().filter(animation=
   assert.ok(await page.locator('.cell:not(.blank)').evaluateAll(cells=>cells.every(cell=>getComputedStyle(cell).opacity==='0')),'the camera crosses the back of the solid letters before the first dates appear');
   await page.waitForFunction(()=>document.querySelector('.openingcanvas')?.dataset.cameraZ==='-180.00');
   assert.ok(await page.locator('.cell:not(.blank)').evaluateAll(cells=>cells.some(cell=>Number(getComputedStyle(cell).opacity)>0)),'the grid is already arriving when the camera finishes');
+  // The camera reads -180.00 a hair before the last frame, so the loop is
+  // given its final frame before the count is taken.
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   const finished=await page.evaluate(()=>window.openingRenders);
   await page.waitForTimeout(100);
   assert.equal(await page.evaluate(()=>window.openingRenders),finished,'the renderer stops while the calendar settles');

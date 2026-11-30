@@ -78,7 +78,9 @@ func similarVisual(a, b visualFingerprint) bool {
 }
 
 func (s *Store) similarityTargets(ctx context.Context, id int64, limit int) ([]shapeTarget, error) {
-	args := []any{similarityAlgorithm, time.Now().Add(-24 * time.Hour).Unix(), limit}
+	// A tile that could not be read is tried again after a day.
+	retry := time.Now().Add(-24 * time.Hour).Unix()
+	args := []any{similarityAlgorithm, retry, retry, limit}
 	from := "assets a"
 	order := "a.captured_at DESC,a.id DESC"
 	if id > 0 {
@@ -97,7 +99,9 @@ func (s *Store) similarityTargets(ctx context.Context, id int64, limit int) ([]s
 	}
 	rows, err := s.read.QueryContext(ctx, `SELECT a.id,a.relative_path,a.size_bytes FROM `+from+`
 	 LEFT JOIN photo_similarity p ON p.asset_id=a.id
-	 WHERE a.kind IN ('image','raw') AND (p.asset_id IS NULL OR p.size_bytes!=a.size_bytes OR p.algorithm!=? OR (p.fingerprint='' AND p.checked_at<?))
+	 LEFT JOIN photo_sharpness ps ON ps.asset_id=a.id
+	 WHERE a.kind IN ('image','raw') AND (p.asset_id IS NULL OR p.size_bytes!=a.size_bytes OR p.algorithm!=? OR (p.fingerprint='' AND p.checked_at<?)
+	  OR ps.asset_id IS NULL OR ps.size_bytes!=a.size_bytes OR (ps.sharpness IS NULL AND ps.checked_at<?))
 	 AND NOT EXISTS(SELECT 1 FROM file_state f WHERE f.asset_id=a.id AND f.state!='restored')
 	 AND NOT EXISTS(SELECT 1 FROM missing_assets m WHERE m.asset_id=a.id)
 	 ORDER BY `+order+` LIMIT ?`, args...)
@@ -180,36 +184,49 @@ func (s *Store) indexSimilarity(ctx context.Context, roots MediaRoots, target sh
 			}
 		}
 	}
-	value := readFingerprint(ctx, roots, target)
+	tile := readTile(ctx, roots, target)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	_, err := s.write.ExecContext(ctx, `INSERT INTO photo_similarity(asset_id,size_bytes,algorithm,fingerprint,aspect,red,green,blue,checked_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(asset_id) DO UPDATE SET size_bytes=excluded.size_bytes,algorithm=excluded.algorithm,fingerprint=excluded.fingerprint,aspect=excluded.aspect,red=excluded.red,green=excluded.green,blue=excluded.blue,checked_at=excluded.checked_at`, target.id, target.size, similarityAlgorithm, value.hash, value.aspect, value.red, value.green, value.blue, time.Now().Unix())
+	var value visualFingerprint
+	var sharp *float64
+	if tile != nil {
+		value = fingerprint(tile)
+		measured := sharpness(tile)
+		sharp = &measured
+	}
+	now := time.Now().Unix()
+	if _, err := s.write.ExecContext(ctx, `INSERT INTO photo_similarity(asset_id,size_bytes,algorithm,fingerprint,aspect,red,green,blue,checked_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(asset_id) DO UPDATE SET size_bytes=excluded.size_bytes,algorithm=excluded.algorithm,fingerprint=excluded.fingerprint,aspect=excluded.aspect,red=excluded.red,green=excluded.green,blue=excluded.blue,checked_at=excluded.checked_at`, target.id, target.size, similarityAlgorithm, value.hash, value.aspect, value.red, value.green, value.blue, now); err != nil {
+		return err
+	}
+	_, err := s.write.ExecContext(ctx, `INSERT INTO photo_sharpness(asset_id,size_bytes,sharpness,checked_at) VALUES(?,?,?,?) ON CONFLICT(asset_id) DO UPDATE SET size_bytes=excluded.size_bytes,sharpness=excluded.sharpness,checked_at=excluded.checked_at`, target.id, target.size, sharp, now)
 	return err
 }
 
-func readFingerprint(ctx context.Context, roots MediaRoots, target shapeTarget) visualFingerprint {
+// readTile decodes the picture's tile, from the cache when it holds one, or
+// nil when the file is no picture that can be read as it is now.
+func readTile(ctx context.Context, roots MediaRoots, target shapeTarget) image.Image {
 	ext := strings.ToLower(path.Ext(target.relative))
 	if videoContainer[ext] {
-		return visualFingerprint{}
+		return nil
 	}
 	mount, relative, ok := roots.root(target.relative, target.id)
 	if !ok {
-		return visualFingerprint{}
+		return nil
 	}
 	root, err := os.OpenRoot(mount)
 	if err != nil {
-		return visualFingerprint{}
+		return nil
 	}
 	defer root.Close()
 	file, err := root.Open(relative)
 	if err != nil {
-		return visualFingerprint{}
+		return nil
 	}
 	defer file.Close()
 	before, err := file.Stat()
 	if err != nil || !before.Mode().IsRegular() || before.Size() != target.size {
-		return visualFingerprint{}
+		return nil
 	}
 	subject := strconv.FormatInt(target.id, 10)
 	var tile []byte
@@ -226,15 +243,15 @@ func readFingerprint(ctx context.Context, roots MediaRoots, target shapeTarget) 
 		tile, err = stillFrame(ctx, roots.FFmpeg, file, roots.Cache, subject, target.size, before.ModTime().Unix(), gridPixels)
 	}
 	if err != nil {
-		return visualFingerprint{}
+		return nil
 	}
 	after, err := file.Stat()
 	if err != nil || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
-		return visualFingerprint{}
+		return nil
 	}
 	img, _, err := image.Decode(bytes.NewReader(tile))
 	if err != nil {
-		return visualFingerprint{}
+		return nil
 	}
-	return fingerprint(img)
+	return img
 }

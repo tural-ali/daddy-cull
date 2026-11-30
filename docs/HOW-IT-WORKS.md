@@ -20,6 +20,12 @@ Nothing is ever overwritten.
 Keep, remove and favourite are saved as decisions, not file changes.
 Every decision is also written to an append-only history, which the Log shows, so any of them can be undone later, not only with <kbd>⌘Z</kbd>.
 
+A day page groups the photos that are likely one moment: a burst, taken within eight seconds of each other on one camera by their EXIF times, or pictures that look alike by the fingerprints the comparison worker computes.
+The worker also measures each picture's sharpness, the variance of the Laplacian of its luminance, and stores it in `photo_sharpness`; a day whose pictures still wait is put at the front of its queue.
+Each group suggests one keeper, in this order: a favourite, a member already kept, one Apple Photos would pick for Memories, the sharpest, else the first.
+The suggestion is only that.
+The reviewer keeps it with one key, compares the group first, or keeps every keeper on the day in one undoable step.
+
 ## Duplicates
 
 A file is a duplicate only when its bytes are identical to another's.

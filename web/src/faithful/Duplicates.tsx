@@ -72,9 +72,14 @@ function lore(members:DuplicateMember[]){
 
 /** Which of two copies is nearer the camera's own file: negative when a is.
  * One HandBrake encoded from another comes last, and then one whose metadata
- * a tool rewrote, as an export from Photos with its tags does. */
+ * a tool rewrote, as an export from Photos with its tags does. Between two
+ * HandBrake copies neither is the camera's file, and rewritten metadata is
+ * the place and date put back after the encode dropped them, so it does not
+ * count against a copy there: the place decides, as pick ranks it next. */
 function origin(a:DuplicateMember,b:DuplicateMember){
-  return Number(!!a.converted)-Number(!!b.converted)||Number(!!a.retagged)-Number(!!b.retagged);
+  const encoded=Number(!!a.converted)-Number(!!b.converted);
+  if(encoded||a.converted)return encoded;
+  return Number(!!a.retagged)-Number(!!b.retagged);
 }
 
 /** The copy to keep by a rule. The camera's own file comes first, whatever
@@ -122,7 +127,7 @@ function recorded(facts:SidecarFacts){
   return parts.join(', ');
 }
 
-function why(keeper:DuplicateMember,members:DuplicateMember[],rule:Rule){
+export function why(keeper:DuplicateMember,members:DuplicateMember[],rule:Rule){
   const others=members.filter(member=>member.id!==keeper.id);
   const one=others.length===1;
   // Who among the other copies, as the reason names them.
@@ -131,7 +136,7 @@ function why(keeper:DuplicateMember,members:DuplicateMember[],rule:Rule){
   if(!keeper.converted&&converted)
     return `${whom(converted)} ${converted===1?'was':'were'} encoded again by HandBrake, and this one was not`;
   const rewritten=others.filter(member=>member.retagged);
-  if(!keeper.retagged&&rewritten.length){
+  if(!keeper.retagged&&!keeper.converted&&rewritten.length){
     const tagged=rewritten.some(member=>member.sidecars?.files)&&!keeper.sidecars?.files;
     const owner=rewritten.length===1?'its':'their';
     return `${whom(rewritten.length)} had ${owner} metadata rewritten, as an export does, and this is the camera's own file${tagged?`; the Bin copies ${owner} sidecars beside it`:''}`;
