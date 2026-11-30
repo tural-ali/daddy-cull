@@ -199,6 +199,25 @@ func (s *Store) IndexCalendar(ctx context.Context) error {
 	if err = rows.Close(); err != nil {
 		return err
 	}
+	// An Immich item is on its own day once it is known not to be a copy of
+	// an archive file, which is shown instead; see immich_library.go.
+	rows, err = s.read.QueryContext(ctx, `SELECT a.id,i.day FROM assets a JOIN immich_items i ON i.asset_id=a.id
+		WHERE a.source_id='immich' AND a.anchor_id IS NULL AND i.settled=1 AND length(i.day)=10
+		  AND a.id NOT IN (SELECT asset_id FROM missing_assets)`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var item indexedDay
+		if err = rows.Scan(&item.id, &item.day); err != nil {
+			rows.Close()
+			return err
+		}
+		indexed = append(indexed, item)
+	}
+	if err = rows.Close(); err != nil {
+		return err
+	}
 	tx, err := s.write.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -359,6 +378,9 @@ func (s *Store) Today(ctx context.Context, md string) (TodayData, error) {
 		return data, err
 	}
 	if err := s.markLive(ctx, all); err != nil {
+		return data, err
+	}
+	if err := s.markImmich(ctx, all); err != nil {
 		return data, err
 	}
 	clips, err := s.liveClipsOf(ctx, all)

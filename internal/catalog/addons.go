@@ -17,23 +17,25 @@ import (
 
 // The ids of Cull's own addons.
 const (
-	AddonScreenshots  = "screenshots"
-	AddonSocial       = "social"
-	AddonShadows      = "shadows"
-	AddonUpgrades     = "upgrades"
-	AddonApplePhotos  = "apple-photos"
-	AddonGooglePhotos = "google-photos"
-	AddonImmich       = "immich"
-	AddonJellyfin     = "jellyfin"
-	AddonLibrary      = "library-totals"
-	AddonClassic      = "classic"
+	AddonScreenshots   = "screenshots"
+	AddonSocial        = "social"
+	AddonShadows       = "shadows"
+	AddonUpgrades      = "upgrades"
+	AddonApplePhotos   = "apple-photos"
+	AddonGooglePhotos  = "google-photos"
+	AddonImmich        = "immich"
+	AddonImmichLibrary = "immich-library"
+	AddonJellyfin      = "jellyfin"
+	AddonLibrary       = "library-totals"
+	AddonClassic       = "classic"
 )
 
 // Stats is what the frame of the app shows about the library.
 type Stats struct {
 	// Total counts the files in the library, as the Library totals do: the
-	// archive, less what is in the Bin, deleted from it or missing from disk,
-	// and less Live Photo videos, which go with their photo.
+	// archive and the Immich items that are not copies of archive files, less
+	// what is in the Bin, deleted from it or missing, and less Live Photo
+	// videos, which go with their photo.
 	Total int64 `json:"total"`
 	// Synthetic is true for a catalogue made up for testing, with no real files.
 	Synthetic bool `json:"synthetic"`
@@ -56,6 +58,7 @@ type Stats struct {
 	// FullHashes counts files whose every byte has been hashed.
 	FullHashes int `json:"fullHashes"`
 	// Marked counts files removed while reviewing that are not in the Bin yet.
+	// An Immich item is not one: it leaves through Immich's own trash.
 	Marked int `json:"marked"`
 	// Bin counts what the Bin page shows, from every source.
 	Bin int `json:"bin"`
@@ -167,10 +170,10 @@ func (s *Store) LibraryStats(ctx context.Context) (LibraryStats, error) {
 	return st, err
 }
 
-// inLibrary is true of a file in the library: in the archive, on disk, and
-// neither in the Bin nor deleted from it. A Live Photo's video is part of its
-// photo.
-const inLibrary = `a.source_id='archive'
+// inLibrary is true of a file in the library: in the archive, or in Immich
+// and not a copy of an archive file, on disk, and neither in the Bin nor
+// deleted from it. A Live Photo's video is part of its photo.
+const inLibrary = `(a.source_id='archive' OR ` + immichShown + `)
 	AND NOT EXISTS(SELECT 1 FROM missing_assets m WHERE m.asset_id=a.id)
 	AND a.id NOT IN (` + liveClipAssets + `)
 	AND NOT EXISTS(SELECT 1 FROM file_state f WHERE f.asset_id=a.id AND f.state!='restored')`
@@ -187,14 +190,14 @@ func (s *Store) Stats(ctx context.Context, loc *time.Location) (Stats, error) {
 	_ = s.read.QueryRowContext(ctx, "SELECT value FROM settings WHERE key='library'").Scan(&kind)
 	st.Synthetic = kind != "real"
 	_ = s.read.QueryRowContext(ctx, "SELECT value FROM settings WHERE key='snapshot_at'").Scan(&st.SnapshotAt)
-	st.Candidates = countQuery(ctx, s.read, "SELECT count(*) FROM assets WHERE anchor_id IS NOT NULL")
+	st.Candidates = countQuery(ctx, s.read, "SELECT count(*) FROM assets WHERE anchor_id IS NOT NULL AND source_id!='immich'")
 	st.CalendarDays = countQuery(ctx, s.read, "SELECT count(DISTINCT day) FROM asset_days")
 	st.ReviewedDays = countQuery(ctx, s.read, "SELECT count(*) FROM day_progress WHERE status='done'")
 	st.Decisions = countQuery(ctx, s.read, "SELECT count(*) FROM decisions WHERE status!='unreviewed' OR favourite=1")
 	st.Favourites = countQuery(ctx, s.read, "SELECT count(*) FROM decisions WHERE favourite=1")
 	st.Evidence = countQuery(ctx, s.read, "SELECT count(*) FROM asset_evidence")
 	st.FullHashes = countQuery(ctx, s.read, "SELECT count(*) FROM asset_evidence WHERE full_hash IS NOT NULL")
-	st.Marked = countQuery(ctx, s.read, "SELECT count(*) FROM decisions d WHERE d.status='cull' AND NOT EXISTS(SELECT 1 FROM file_state fs WHERE fs.asset_id=d.asset_id AND fs.state!='restored') AND NOT EXISTS(SELECT 1 FROM missing_assets m WHERE m.asset_id=d.asset_id)")
+	st.Marked = countQuery(ctx, s.read, "SELECT count(*) FROM decisions d JOIN assets a ON a.id=d.asset_id WHERE d.status='cull' AND a.source_id!='immich' AND NOT EXISTS(SELECT 1 FROM file_state fs WHERE fs.asset_id=d.asset_id AND fs.state!='restored') AND NOT EXISTS(SELECT 1 FROM missing_assets m WHERE m.asset_id=d.asset_id)")
 	st.LegacyBin = countQuery(ctx, s.read, "SELECT count(*) FROM legacy_culled WHERE restored_at IS NULL AND purged_at IS NULL")
 	st.ShadowGroups = countQuery(ctx, s.read, "SELECT count(*) FROM (SELECT 1 FROM shadow_entries GROUP BY kind,group_key)")
 	st.Screenshots = countQuery(ctx, s.read, "SELECT count(*) FROM screenshot_items shots JOIN assets a ON a.id=shots.asset_id WHERE shots.state='waiting'"+screenshotNotQueued)
@@ -428,6 +431,8 @@ type AddonNeeds struct {
 	UpgradesMounted bool
 	// ImmichConfigured says Immich's address and key are both set.
 	ImmichConfigured bool
+	// ImmichLibrary says an Immich user's library is set up as a source.
+	ImmichLibrary bool
 	// JellyfinConfigured says Jellyfin's address and key are both set.
 	JellyfinConfigured bool
 	// Photos is the Apple Photos helper's hub.
@@ -613,6 +618,33 @@ func (s *Store) BuiltInAddons(needs AddonNeeds) []addon.BuiltIn {
 				return addon.Status{State: addon.Ready, Detail: detail}
 			},
 			Default: func(context.Context) bool { return needs.ImmichConfigured },
+		},
+		{
+			Manifest: addon.Manifest{
+				ID: AddonImmichLibrary, Name: "Immich library", Version: "1", Icon: "photo_library",
+				Summary:     "Review the photos and videos in Immich's own library beside the archive's.",
+				Description: "The photos and videos one Immich user uploaded join the day pages, read from the folder Immich keeps them in. A picture the archive also holds, byte for byte, is shown once, as the archive's copy marked as in Immich too. Nothing is written to Immich or to its folder.",
+				Needs:       []string{"IMMICH_URL, IMMICH_LIBRARY_KEY and IMMICH_LIBRARY_PREFIX set in the environment, and the library's folder mounted with -immich-media"},
+				Work:        []string{"Asks Immich every couple of minutes what changed, and lists everything every six hours", "Hashes the archive files of the same size as an Immich item, to find copies"},
+			},
+			Status: func(ctx context.Context) addon.Status {
+				if !needs.ImmichLibrary {
+					return addon.Status{State: addon.Setup, Detail: "IMMICH_LIBRARY_KEY, IMMICH_LIBRARY_PREFIX and the -immich-media mount are not all set."}
+				}
+				st := s.ImmichLibraryStatus(ctx)
+				if st.ListedAt.IsZero() && st.Problem == "" {
+					return addon.Status{State: addon.Ready, Detail: "Immich has not been asked yet."}
+				}
+				detail := fmt.Sprintf("%s only in Immich, %s in the archive too.", counted(st.Shown, "photo or video", "photos and videos"), fmtCount(st.Twins))
+				if st.Waiting > 0 {
+					detail += " " + counted(st.Waiting, "more waits", "more wait") + " while the archive is checked for copies."
+				}
+				if st.Problem != "" {
+					return addon.Status{State: addon.Problem, Detail: detail + " The last look failed: " + st.Problem + ". Cull tries again on its own."}
+				}
+				return addon.Status{State: addon.Ready, Detail: detail + " Last asked at " + st.ListedAt.Local().Format("15:04 on 2 January") + "."}
+			},
+			Default: func(context.Context) bool { return needs.ImmichLibrary },
 		},
 		{
 			Manifest: addon.Manifest{

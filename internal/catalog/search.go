@@ -40,7 +40,7 @@ func (s *Store) Search(ctx context.Context, q SearchQuery) (Page, error) {
 			return p, ErrInvalid
 		}
 	}
-	query := assetSelect + ` WHERE a.source_id='archive' AND (a.captured_at,a.id)>(?,?)
+	query := assetSelect + ` WHERE (a.source_id='archive' OR ` + immichShown + `) AND (a.captured_at,a.id)>(?,?)
  AND NOT EXISTS(SELECT 1 FROM file_state fs WHERE fs.asset_id=a.id AND fs.state!='restored')
  AND NOT EXISTS(SELECT 1 FROM missing_assets m WHERE m.asset_id=a.id)
  AND a.id NOT IN (` + liveClipAssets + `)`

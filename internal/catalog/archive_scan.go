@@ -158,7 +158,8 @@ func (s *Store) ScanArchive(ctx context.Context, root string) (ArchiveScanResult
 	}
 	result.Missing = len(missing)
 	wasMissing := map[int64]bool{}
-	rows, err = s.read.QueryContext(ctx, "SELECT asset_id FROM missing_assets")
+	// Only the archive's own marks: another source keeps its own.
+	rows, err = s.read.QueryContext(ctx, "SELECT m.asset_id FROM missing_assets m JOIN assets a ON a.id=m.asset_id WHERE a.source_id='archive'")
 	if err != nil {
 		return result, err
 	}

@@ -474,7 +474,12 @@ func (s *Store) markLive(ctx context.Context, assets []*Asset) error {
 		for i, id := range chunk {
 			args[i] = id
 		}
-		rows, err := s.read.QueryContext(ctx, "SELECT DISTINCT photo_id FROM live_clips WHERE photo_id IN (?"+strings.Repeat(",?", len(chunk)-1)+")", args...)
+		// An Immich photo's video is an Immich item of its own; see
+		// immich_library.go.
+		marks := strings.Repeat(",?", len(chunk)-1)
+		rows, err := s.read.QueryContext(ctx, "SELECT DISTINCT photo_id FROM live_clips WHERE photo_id IN (?"+marks+`)
+			UNION SELECT i.asset_id FROM immich_items i JOIN immich_items v ON v.immich_id=i.live_video_id AND v.on_disk=1
+			 WHERE i.live_video_id!='' AND i.asset_id IN (?`+marks+")", append(args, args...)...)
 		if err != nil {
 			return err
 		}
@@ -542,6 +547,14 @@ func (s *Store) LiveClipHandler(roots MediaRoots) http.Handler {
 		var clipID int64
 		err = s.read.QueryRowContext(ctx, `SELECT clip,COALESCE(clip_id,0) FROM live_clips WHERE photo_id=?
 			ORDER BY lower(clip) LIKE '%\_hevc.mov' ESCAPE '\' DESC, lower(clip) LIKE '%.mov' DESC, clip LIMIT 1`, id).Scan(&clip, &clipID)
+		if errors.Is(err, sql.ErrNoRows) {
+			var immichClip, immichID string
+			if s.read.QueryRowContext(ctx, `SELECT v.path,v.immich_id FROM immich_items i JOIN immich_items v ON v.immich_id=i.live_video_id
+				WHERE i.asset_id=? AND i.live_video_id!='' AND v.on_disk=1`, id).Scan(&immichClip, &immichID) == nil {
+				s.serveMedia(w, r, roots, "original", mediaFile{relative: immichClip, kind: "video", subject: "live/immich/" + immichID})
+				return
+			}
+		}
 		if err != nil {
 			http.NotFound(w, r)
 			return

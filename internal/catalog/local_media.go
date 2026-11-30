@@ -48,6 +48,7 @@ type MediaRoots struct {
 	Disks       string // "/disks/<disk>/..." physical disk roots behind the share
 	Takeout     string // "/takeout/..."   the read-only Google Photos inbox
 	Unpacked    string // "/takeout-unpacked/..." photos unpacked from an inbox zip to be shown
+	Immich      string // "/immich/..."    the folder Immich keeps its own uploads in
 	Review      string // flat hardlink farm, one entry per asset id, for trees with no mount
 	Posters     string // stills captured during social detection
 	Cache       string // writable directory for generated gallery thumbnails
@@ -83,6 +84,7 @@ func (m MediaRoots) root(relative string, id int64) (string, string, bool) {
 		{"/disks/", m.Disks},
 		{"/takeout/", m.Takeout},
 		{"/takeout-unpacked/", m.Unpacked},
+		{"/immich/", m.Immich},
 	} {
 		if strings.HasPrefix(relative, entry.prefix) {
 			if entry.root == "" {

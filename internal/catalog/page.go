@@ -62,6 +62,9 @@ type Asset struct {
 	// Hint is what Apple Photos made of the picture, when its scores have
 	// been sent across and the file was found in them; on day pages only.
 	Hint *AssetHint `json:"hint,omitempty"`
+	// InImmich marks an archive file whose bytes Immich's library holds too,
+	// as an item it shows; on day pages only.
+	InImmich bool `json:"inImmich,omitempty"`
 }
 type Cursor struct {
 	Version int    `json:"v"`
@@ -105,7 +108,7 @@ func (s *Store) page(ctx context.Context, token, kind, source string, limit int,
 	if kind != "" && kind != "image" && kind != "raw" && kind != "video" {
 		return p, ErrInvalid
 	}
-	if source != "" && source != "archive" && source != "takeout" {
+	if source != "" && source != "archive" && source != "takeout" && source != "immich" {
 		return p, ErrInvalid
 	}
 	var start int64
@@ -136,6 +139,11 @@ func (s *Store) page(ctx context.Context, token, kind, source string, limit int,
 	}
 	if grouped && !groups {
 		query += " AND a.anchor_id IS NULL"
+	}
+	if grouped {
+		// An Immich item waits off the review until it is paired with the
+		// archive, as it does off the day pages.
+		query += " AND (a.source_id!='immich' OR " + immichShown + ")"
 	}
 	if matches {
 		query += " AND EXISTS (SELECT 1 FROM assets alt WHERE alt.anchor_id=a.id)"

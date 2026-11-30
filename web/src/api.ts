@@ -4,6 +4,8 @@ export type Asset = {comparisonReason?:string;comparisonPending?:boolean; id:num
   stack?:number[];
   /** Reached the archive after its day was reviewed, and still waits. */
   new?:boolean;
+  /** An archive file whose bytes Immich's library holds too, on the day pages. */
+  inImmich?:boolean;
   /** A Live Photo: its clip plays from /api/media/{id}/live, and goes
    * wherever the photo goes. */
   live?:boolean;

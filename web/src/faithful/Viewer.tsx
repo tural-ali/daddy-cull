@@ -499,6 +499,7 @@ export function Viewer({assets,initialID,onClose,onSave,onPatch,dayOf,onMove,onR
       {facts&&<div className="irow"><Icon name={facts.located?'location_on':'location_off'}/><div><b>{facts.located?'Records where it was taken':'No location recorded'}</b></div></div>}
       <div className="irow"><Icon name={decision.icon}/><div><b>{decision.text}</b><span>{current.favourite?'Favourite · ':''}<span className="rvpos">{at+1} / {assets.length}</span> in this review</span></div></div>
       {hint&&<div className="irow"><Icon name={hint.keep?'star_rate':hint.cull?'broken_image':'photo_library'}/><div><b>{hint.keep?'Photos would pick it for Memories':hint.cull?'Photos marks it a failed shot':'Photos has it'}</b>{hintLine&&<span>{hintLine}</span>}{hint.caption&&<span>{hint.caption}</span>}</div></div>}
+      {(onStage.source==='immich'||onStage.inImmich)&&<div className="irow"><Icon name="photo_library"/><div><b>{onStage.source==='immich'?'Only in Immich':'In Immich too'}</b><span>{onStage.source==='immich'?'Immich\'s library holds it and the archive does not':'Immich\'s library holds the same file'}</span></div></div>}
       <div className="irow"><Icon name="folder"/><div><b>{folder.split('/').pop()||folder}</b><span className="mono">{onDisk(onStage.path)}</span></div><button type="button" className="rvact copy" aria-label="Copy file path" {...tipProps(copied?'Copied':'Copy file path')} onClick={copyPath}><Icon name={copied?'check':'content_copy'}/></button></div>
       {others&&<>
         <h4>Files of this photo</h4>

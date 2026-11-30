@@ -1000,6 +1000,10 @@ main.wide, main:has(.gal, .rows, .calendar) { max-width: 100%; }
 .bdg .b.keep { background: color-mix(in oklab, var(--good) 78%, #000); }
 .bdg .b.new  { background: color-mix(in oklab, var(--dot) 88%, #000); color: #fff; }
 .bdg .b.pair { letter-spacing: .04em; }
+/* A picture only Immich holds: the archive has no copy of it yet. It says
+   where the file is, not what to do, so it stays in the neutral chip with an
+   outline, as the disk names do, outside the logo's three colours. */
+.bdg .b.immich { background: rgb(12 13 17 / 82%); border: 1px solid rgb(255 255 255 / 22%); }
 /* What Apple Photos made of the picture: a spark where it would pick the
    photo for Memories, a cracked frame where it calls the shot failed. Icons
    only, as the tile already carries words for the state Cull itself knows. */

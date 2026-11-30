@@ -320,7 +320,7 @@ type DuplicateReport struct {
 // size with at least one other such file.
 const liveCandidates = `live AS (
 	SELECT a.id,a.size_bytes FROM assets a
-	 WHERE a.size_bytes>0
+	 WHERE a.size_bytes>0 AND a.source_id!='immich'
 	   AND NOT EXISTS(SELECT 1 FROM file_state fs WHERE fs.asset_id=a.id AND fs.state!='restored')
 	   AND NOT EXISTS(SELECT 1 FROM missing_assets m WHERE m.asset_id=a.id)
 	   AND a.id NOT IN (` + liveClipAssets + `)

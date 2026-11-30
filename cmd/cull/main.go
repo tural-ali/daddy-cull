@@ -67,6 +67,7 @@ func main() {
 	screenshotsMedia := flag.String("screenshots-media", "", "read-only mount of the screenshot holding area, served for previews")
 	upgradesMedia := flag.String("upgrades-media", "", "read-only mount of the Takeout upgrade staging area, served for previews")
 	disksMedia := flag.String("disks-media", "", "read-only mount holding the physical disk roots behind the share, served for Shadowed previews")
+	immichMedia := flag.String("immich-media", "", "read-only mount of the folder Immich keeps one user's library in, read as a source of its own with IMMICH_LIBRARY_KEY")
 	reviewMedia := flag.String("review-media", "", "flat directory of hardlinks named by asset id, for files the share cannot expose under their own names")
 	previewCache := flag.String("preview-cache", "state/preview-cache", "writable directory for generated gallery thumbnails; never inside a media mount (default: preview-cache beside -db)")
 	frameTool := flag.String("frame-tool", "ffmpeg", "frame extractor used for videos with no captured poster; empty disables video previews")
@@ -81,6 +82,9 @@ func main() {
 	// does not appear in a process listing or in the container's command line.
 	immichURL := flag.String("immich-url", os.Getenv("IMMICH_URL"), "Immich base URL that archive favourites are mirrored to; empty disables the sync")
 	immichPrefix := flag.String("immich-path-prefix", os.Getenv("IMMICH_PATH_PREFIX"), "archive path as Immich's external library recorded it; needed with -immich-url")
+	// The key of the Immich user whose library is a source, from
+	// IMMICH_LIBRARY_KEY only, for the same reason.
+	immichLibraryPrefix := flag.String("immich-library-prefix", os.Getenv("IMMICH_LIBRARY_PREFIX"), "the folder -immich-media mounts, as Immich records it, such as /data/library/<user id>")
 	// Like Immich's, the Jellyfin key comes from JELLYFIN_KEY only.
 	jellyfinURL := flag.String("jellyfin-url", os.Getenv("JELLYFIN_URL"), "Jellyfin base URL that is asked to scan again when files leave or return to the library; empty disables it")
 	flag.Parse()
@@ -394,6 +398,7 @@ func main() {
 			Screenshots: *screenshotsMedia,
 			Upgrades:    *upgradesMedia,
 			Disks:       *disksMedia,
+			Immich:      *immichMedia,
 			Review:      *reviewMedia,
 			Posters:     *socialPosters,
 			Cache:       *previewCache,
@@ -433,6 +438,10 @@ func main() {
 		defer googlePhotos.Close()
 		immich := catalog.ImmichConfig{URL: *immichURL, Key: os.Getenv("IMMICH_KEY"), PathPrefix: *immichPrefix}
 		jellyfin := catalog.JellyfinConfig{URL: *jellyfinURL, Key: os.Getenv("JELLYFIN_KEY")}
+		immichLibrary, err := catalog.NewImmichLibrary(s, catalog.ImmichLibraryConfig{URL: *immichURL, Key: os.Getenv("IMMICH_LIBRARY_KEY"), Prefix: *immichLibraryPrefix}, mediaRoots)
+		if err != nil {
+			log.Printf("Immich library not read: %v", err)
+		}
 		if err := os.MkdirAll(*addonsDir, 0o755); err != nil {
 			log.Printf("addons folder %s could not be made, so only Cull's own addons are available: %v", *addonsDir, err)
 		}
@@ -441,6 +450,7 @@ func main() {
 			DisksMounted:       mediaRoots.Disks != "",
 			UpgradesMounted:    mediaRoots.Upgrades != "",
 			ImmichConfigured:   immich.URL != "" && immich.Key != "",
+			ImmichLibrary:      immichLibrary != nil,
 			JellyfinConfigured: jellyfin.URL != "" && jellyfin.Key != "",
 			Photos:             photos,
 			GooglePhotos:       googlePhotos,
@@ -512,6 +522,11 @@ func main() {
 			go s.KeepHashes(ctx, mediaRoots)
 		}
 		startImmichSync(ctx, s, immich, addons)
+		// Immich's own library is read here too, beside the favourites.
+		if immichLibrary != nil {
+			log.Printf("Immich library read from %s", *immichURL)
+			go addons.While(ctx, catalog.AddonImmichLibrary, immichLibrary.Run)
+		}
 		startJellyfinRefresh(ctx, s, jellyfin, addons)
 	}
 	server := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 0, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}

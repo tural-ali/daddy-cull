@@ -63,6 +63,22 @@ Set `IMMICH_URL`, `IMMICH_KEY` and `IMMICH_PATH_PREFIX` in `examples/.env`.
 `IMMICH_PATH_PREFIX` is the library folder as Immich's external library sees it.
 The key needs the `asset.update` permission.
 
+Photos uploaded straight to Immich, by its phone app for example, can be reviewed beside the library.
+Mount the folder Immich keeps one user's uploads in read-only into the web container, give it the flag, and set that user's key and the folder as Immich records it:
+
+```yaml
+    volumes:
+      - /srv/immich/library/<user id>:/immich-library:ro
+    command:
+      - -immich-media=/immich-library
+    environment:
+      IMMICH_LIBRARY_KEY: ${IMMICH_LIBRARY_KEY:-}
+      IMMICH_LIBRARY_PREFIX: /data/library/<user id>
+```
+
+The key must belong to that user and needs the `asset.read` permission.
+Daddy Cull never writes to Immich's folder or changes anything in Immich with it.
+
 ## Jellyfin
 
 Set `JELLYFIN_URL` and `JELLYFIN_KEY` in `examples/.env`.

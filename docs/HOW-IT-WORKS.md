@@ -117,6 +117,14 @@ Daddy Cull finds each photo by its path in Immich's external library and sends o
 Favourites wait in a queue while Immich is unreachable, and Settings shows how many are sent, waiting or failed.
 Set it up under Immich in Settings, or on a server with `IMMICH_URL`, `IMMICH_KEY` and `IMMICH_PATH_PREFIX`.
 
+On a server, Immich's own uploads can be a source beside the library, read from Immich's folder without changing it.
+A photo or video with the same bytes as a library file is that file: the day page shows the library's copy, and the viewer's Info says Immich has it too.
+The others show on their day with an Immich badge.
+Daddy Cull compares the SHA-1 Immich keeps for each upload with the library files of the same size, and keeps an upload off the day page until that is done, so nothing shows twice.
+A Live Photo plays the video Immich keeps beside it.
+An upload Immich has put in its trash or deleted leaves the day page, and comes back if it is restored.
+Daddy Cull looks for changes every two minutes and lists everything again every six hours.
+
 ## Jellyfin
 
 Jellyfin notices that a file has gone only when it next scans the library.

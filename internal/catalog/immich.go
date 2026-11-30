@@ -65,12 +65,33 @@ type ImmichConfig struct {
 // the review app, the process that saves decisions; the private writer never
 // talks to Immich.
 type ImmichSync struct {
+	immichClient
 	s      *Store
+	prefix string
+	now    func() time.Time
+}
+
+// immichClient is one key's way into Immich's API. The favourite mirror and
+// the library sync each have their own, since each has its own key.
+type immichClient struct {
 	base   string
 	key    string
-	prefix string
 	client *http.Client
-	now    func() time.Time
+}
+
+// newImmichClient checks the address and makes a client that never follows a
+// redirect: the key travels in a custom header, which Go would carry across a
+// redirect to another host, and Immich's API does not redirect.
+func newImmichClient(raw, key string) (immichClient, error) {
+	base, err := url.Parse(strings.TrimRight(strings.TrimSpace(raw), "/"))
+	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+		return immichClient{}, fmt.Errorf("IMMICH_URL must be a plain http or https address such as http://immich.local:2283")
+	}
+	client := &http.Client{
+		Timeout:       immichRequestTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return immichClient{base: base.String(), key: key, client: client}, nil
 }
 
 // String keeps the key out of anything that prints the worker.
@@ -87,9 +108,9 @@ func NewImmichSync(s *Store, cfg ImmichConfig) (*ImmichSync, error) {
 	if strings.TrimSpace(cfg.URL) == "" || strings.TrimSpace(cfg.Key) == "" {
 		return nil, nil
 	}
-	base, err := url.Parse(strings.TrimRight(strings.TrimSpace(cfg.URL), "/"))
-	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-		return nil, fmt.Errorf("IMMICH_URL must be a plain http or https address such as http://immich.local:2283")
+	client, err := newImmichClient(cfg.URL, cfg.Key)
+	if err != nil {
+		return nil, err
 	}
 	prefix := strings.TrimRight(strings.TrimSpace(cfg.PathPrefix), "/")
 	if prefix == "" {
@@ -98,14 +119,7 @@ func NewImmichSync(s *Store, cfg ImmichConfig) (*ImmichSync, error) {
 	if !path.IsAbs(prefix) || path.Clean(prefix) != prefix {
 		return nil, fmt.Errorf("IMMICH_PATH_PREFIX must be an absolute path such as /mnt/photos")
 	}
-	client := &http.Client{
-		Timeout: immichRequestTimeout,
-		// The key travels in a custom header, which Go would carry across a
-		// redirect to another host. Immich's API does not redirect, so a
-		// redirect is refused outright rather than followed with the key.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	return &ImmichSync{s: s, base: base.String(), key: cfg.Key, prefix: prefix, client: client, now: time.Now}, nil
+	return &ImmichSync{immichClient: client, s: s, prefix: prefix, now: time.Now}, nil
 }
 
 // Run queues every existing favourite that Immich has not yet been told about,
@@ -453,7 +467,7 @@ func (y *ImmichSync) setFavourite(ctx context.Context, immichID string, favourit
 // field, such as "Not found or no asset.update access", which is what tells a
 // key without rights over the asset from a missing asset. Never the key, and
 // never the rest of the response body.
-func (y *ImmichSync) call(ctx context.Context, method, endpoint string, body []byte, out any) error {
+func (y *immichClient) call(ctx context.Context, method, endpoint string, body []byte, out any) error {
 	request, err := http.NewRequestWithContext(ctx, method, y.base+endpoint, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -501,7 +515,7 @@ func (y *ImmichSync) call(ctx context.Context, method, endpoint string, body []b
 // redact is a last guard for the key, in case some lower layer ever repeats a
 // request header in an error. Every message that reaches a log or the table
 // passes through it.
-func (y *ImmichSync) redact(message string) string {
+func (y *immichClient) redact(message string) string {
 	if y.key == "" {
 		return message
 	}

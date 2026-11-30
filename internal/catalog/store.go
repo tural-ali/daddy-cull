@@ -83,7 +83,7 @@ func Open(path string) (*Store, error) {
 	if err = w.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return fail(err)
 	}
-	if version > 11 {
+	if version > 12 {
 		return fail(fmt.Errorf("catalogue schema is newer than this application"))
 	}
 	if err = w.QueryRow("SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").Scan(&tables); err != nil {
@@ -114,13 +114,13 @@ func Open(path string) (*Store, error) {
 	if _, err = w.Exec(fmt.Sprintf(`
 BEGIN IMMEDIATE;
 PRAGMA application_id=%d;
-PRAGMA user_version=11;
+PRAGMA user_version=12;
 CREATE TABLE IF NOT EXISTS sources (
  id TEXT PRIMARY KEY,
  label TEXT NOT NULL,
  read_only INTEGER NOT NULL CHECK(read_only=1)
 );
-INSERT OR IGNORE INTO sources VALUES('archive','Family archive',1),('takeout','Google Takeout',1),('screenshots','Screenshot holding area',1),('shadow','Physical disk copy',1);
+INSERT OR IGNORE INTO sources VALUES('archive','Family archive',1),('takeout','Google Takeout',1),('screenshots','Screenshot holding area',1),('shadow','Physical disk copy',1),('immich','Immich library',1);
 CREATE TABLE IF NOT EXISTS assets (
  id INTEGER PRIMARY KEY,
  relative_path TEXT NOT NULL,
@@ -589,6 +589,53 @@ CREATE TABLE IF NOT EXISTS asset_arrivals (
  seen_at TEXT
 );
 CREATE INDEX IF NOT EXISTS day_progress_events_day ON day_progress_events(day,status);
+-- Version 12: Immich's own library as a source; see immich_library.go. Every
+-- item Immich lists under the configured folder, its Live Photo videos too,
+-- as Immich last described it. A video that belongs to a photo is never an
+-- asset; any other item is the asset asset_id, whose relative_path is
+-- /immich/<path below the folder>. settled is 1 once every archive file of
+-- the same size has been hashed, so whether the archive holds the same bytes
+-- is known; announce is 1 for a new item to be announced once it is.
+CREATE TABLE IF NOT EXISTS immich_items (
+ immich_id TEXT PRIMARY KEY,
+ path TEXT NOT NULL,
+ checksum TEXT NOT NULL,
+ size_bytes INTEGER NOT NULL,
+ type TEXT NOT NULL,
+ visibility TEXT NOT NULL,
+ trashed INTEGER NOT NULL CHECK(trashed IN (0,1)),
+ favourite INTEGER NOT NULL CHECK(favourite IN (0,1)),
+ on_disk INTEGER NOT NULL CHECK(on_disk IN (0,1)),
+ day TEXT NOT NULL,
+ captured_at INTEGER NOT NULL,
+ live_video_id TEXT NOT NULL DEFAULT '',
+ updated_at TEXT NOT NULL,
+ asset_id INTEGER UNIQUE REFERENCES assets(id),
+ settled INTEGER NOT NULL DEFAULT 0 CHECK(settled IN (0,1)),
+ announce INTEGER NOT NULL DEFAULT 0 CHECK(announce IN (0,1)),
+ listed_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS immich_items_live ON immich_items(live_video_id) WHERE live_video_id!='';
+CREATE INDEX IF NOT EXISTS immich_items_checksum ON immich_items(checksum);
+-- The SHA-1 of an archive file, the hash Immich keeps of each of its own, read
+-- while the file had size_bytes and mtime (Unix nanoseconds).
+CREATE TABLE IF NOT EXISTS asset_sha1 (
+ asset_id INTEGER PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+ size_bytes INTEGER NOT NULL,
+ mtime INTEGER NOT NULL,
+ sha1 TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS asset_sha1_sum ON asset_sha1(sha1);
+CREATE INDEX IF NOT EXISTS assets_source_size ON assets(source_id,size_bytes);
+-- Which Immich worker last listed what, and how it went; see immich_library.go.
+CREATE TABLE IF NOT EXISTS immich_library_state (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ full_at TEXT NOT NULL DEFAULT '',
+ changes_at TEXT NOT NULL DEFAULT '',
+ since TEXT NOT NULL DEFAULT '',
+ last_error TEXT NOT NULL DEFAULT ''
+);
+INSERT OR IGNORE INTO immich_library_state(id) VALUES(1);
 COMMIT;`, applicationID)); err != nil {
 		return fail(err)
 	}
