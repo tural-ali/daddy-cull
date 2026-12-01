@@ -409,13 +409,17 @@ func (s *Store) readHeaders(ctx context.Context, roots MediaRoots) (int, error) 
 
 // footageTwins is the population worth hashing in full: live videos read at
 // their current size whose media data is the same length as another's and
-// whose header plays it the same way.
+// whose header plays it the same way. An Immich item the pages do not show is
+// left out: one anchored to an archive file is already known to hold its
+// bytes, and one not yet paired is waited for, so a video being copied into
+// Immich is not read twice more to learn what its copy already proves.
 const footageTwins = `twins AS (
 	SELECT f.media_bytes,f.playback_hash FROM asset_footage f JOIN assets a ON a.id=f.asset_id AND a.size_bytes=f.size_bytes
 	 WHERE f.playback_hash IS NOT NULL
 	   AND NOT EXISTS(SELECT 1 FROM file_state fs WHERE fs.asset_id=a.id AND fs.state!='restored')
 	   AND NOT EXISTS(SELECT 1 FROM missing_assets m WHERE m.asset_id=a.id)
 	   AND a.id NOT IN (` + liveClipAssets + `)
+	   AND NOT ` + immichHidden + `
 	 GROUP BY f.media_bytes,f.playback_hash HAVING count(*)>1
 )`
 
@@ -428,6 +432,7 @@ func (s *Store) hashFootage(ctx context.Context, roots MediaRoots) (int, error) 
 	   AND NOT EXISTS(SELECT 1 FROM file_state fs WHERE fs.asset_id=a.id AND fs.state!='restored')
 	   AND NOT EXISTS(SELECT 1 FROM missing_assets m WHERE m.asset_id=a.id)
 	   AND a.id NOT IN (`+liveClipAssets+`)
+	   AND NOT `+immichHidden+`
 	 ORDER BY f.media_bytes,f.playback_hash,a.id
 	 LIMIT ?`, footageBatch)
 	if err != nil {

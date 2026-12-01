@@ -102,6 +102,7 @@ func (s *Store) similarityTargets(ctx context.Context, id int64, limit int) ([]s
 	 LEFT JOIN photo_sharpness ps ON ps.asset_id=a.id
 	 WHERE a.kind IN ('image','raw') AND (p.asset_id IS NULL OR p.size_bytes!=a.size_bytes OR p.algorithm!=? OR (p.fingerprint='' AND p.checked_at<?)
 	  OR ps.asset_id IS NULL OR ps.size_bytes!=a.size_bytes OR (ps.sharpness IS NULL AND ps.checked_at<?))
+	 AND NOT `+immichHidden+`
 	 AND NOT EXISTS(SELECT 1 FROM file_state f WHERE f.asset_id=a.id AND f.state!='restored')
 	 AND NOT EXISTS(SELECT 1 FROM missing_assets m WHERE m.asset_id=a.id)
 	 ORDER BY `+order+` LIMIT ?`, args...)

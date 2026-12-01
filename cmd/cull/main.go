@@ -85,6 +85,8 @@ func main() {
 	// The key of the Immich user whose library is a source, from
 	// IMMICH_LIBRARY_KEY only, for the same reason.
 	immichLibraryPrefix := flag.String("immich-library-prefix", os.Getenv("IMMICH_LIBRARY_PREFIX"), "the folder -immich-media mounts, as Immich records it, such as /data/library/<user id>")
+	immichMoveLedger := flag.String("immich-move-ledger", "", "read-only path of the ledger the server keeps while it copies archive files into the Immich library, so their SHA-1 is not read again; optional")
+	immichMoveArchive := flag.String("immich-move-archive", "", "the archive folder as the move ledger names its files, such as /mnt/user/family-archive; needed with -immich-move-ledger")
 	// Like Immich's, the Jellyfin key comes from JELLYFIN_KEY only.
 	jellyfinURL := flag.String("jellyfin-url", os.Getenv("JELLYFIN_URL"), "Jellyfin base URL that is asked to scan again when files leave or return to the library; empty disables it")
 	flag.Parse()
@@ -438,7 +440,8 @@ func main() {
 		defer googlePhotos.Close()
 		immich := catalog.ImmichConfig{URL: *immichURL, Key: os.Getenv("IMMICH_KEY"), PathPrefix: *immichPrefix}
 		jellyfin := catalog.JellyfinConfig{URL: *jellyfinURL, Key: os.Getenv("JELLYFIN_KEY")}
-		immichLibrary, err := catalog.NewImmichLibrary(s, catalog.ImmichLibraryConfig{URL: *immichURL, Key: os.Getenv("IMMICH_LIBRARY_KEY"), Prefix: *immichLibraryPrefix}, mediaRoots)
+		immichLibrary, err := catalog.NewImmichLibrary(s, catalog.ImmichLibraryConfig{URL: *immichURL, Key: os.Getenv("IMMICH_LIBRARY_KEY"), Prefix: *immichLibraryPrefix,
+			MoveLedger: *immichMoveLedger, MoveArchive: *immichMoveArchive}, mediaRoots)
 		if err != nil {
 			log.Printf("Immich library not read: %v", err)
 		}

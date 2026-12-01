@@ -83,7 +83,7 @@ func Open(path string) (*Store, error) {
 	if err = w.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return fail(err)
 	}
-	if version > 12 {
+	if version > 13 {
 		return fail(fmt.Errorf("catalogue schema is newer than this application"))
 	}
 	if err = w.QueryRow("SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").Scan(&tables); err != nil {
@@ -119,7 +119,7 @@ func Open(path string) (*Store, error) {
 	if _, err = w.Exec(fmt.Sprintf(`
 BEGIN IMMEDIATE;
 PRAGMA application_id=%d;
-PRAGMA user_version=12;
+PRAGMA user_version=13;
 CREATE TABLE IF NOT EXISTS sources (
  id TEXT PRIMARY KEY,
  label TEXT NOT NULL,
@@ -641,6 +641,29 @@ CREATE TABLE IF NOT EXISTS immich_library_state (
  last_error TEXT NOT NULL DEFAULT ''
 );
 INSERT OR IGNORE INTO immich_library_state(id) VALUES(1);
+-- The server's ledger of archive files copied into the Immich library: the
+-- Immich item each became and the SHA-1 read from its bytes, the last line
+-- for each file; bytes_read is how much of the ledger has been read. See
+-- immich_ledger.go.
+CREATE TABLE IF NOT EXISTS immich_move_ledger (
+ archive_path TEXT PRIMARY KEY,
+ size_bytes INTEGER NOT NULL,
+ sha1 TEXT NOT NULL,
+ immich_id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS immich_move_ledger_state (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ bytes_read INTEGER NOT NULL DEFAULT 0,
+ read_at TEXT NOT NULL DEFAULT ''
+);
+INSERT OR IGNORE INTO immich_move_ledger_state(id) VALUES(1);
+-- Each Immich item that took over the choices made on an archive file that
+-- left, and which file; it happens once. See immich_carry.go.
+CREATE TABLE IF NOT EXISTS immich_carried (
+ asset_id INTEGER PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+ from_asset_id INTEGER NOT NULL REFERENCES assets(id),
+ carried_at TEXT NOT NULL
+);
 COMMIT;`, applicationID)); err != nil {
 		return fail(err)
 	}

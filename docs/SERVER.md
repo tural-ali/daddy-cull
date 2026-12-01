@@ -79,6 +79,22 @@ Mount the folder Immich keeps one user's uploads in read-only into the web conta
 The key must belong to that user and needs the `asset.read` permission.
 Daddy Cull never writes to Immich's folder or changes anything in Immich with it.
 
+Daddy Cull compares each upload with the library files of the same size, so a picture in both places is shown once.
+If a script copies library files into Immich and keeps a ledger of what it copied, Daddy Cull can take each file's SHA-1 from that ledger instead of reading the file again.
+The ledger is tab separated: time, the library file's Immich id, kind (`photo`, `video` or `clip`), outcome (`created`, `duplicate` or `duplicate-trashed`, others are skipped), the upload's Immich id, the SHA-1 in hex, the size in bytes, and the library file's path.
+A line is only used once Immich lists that upload with the same SHA-1.
+Mount the ledger's folder read-only, and give the library folder as the ledger names its files:
+
+```yaml
+    volumes:
+      - /srv/immich-move:/immich-move:ro
+    command:
+      - -immich-move-ledger=/immich-move/ledger.tsv
+      - -immich-move-archive=/srv/family-archive
+```
+
+When a library file leaves, its copy in Immich takes over the choices made on it, so the picture does not come back unreviewed.
+
 ## Jellyfin
 
 Set `JELLYFIN_URL` and `JELLYFIN_KEY` in `examples/.env`.

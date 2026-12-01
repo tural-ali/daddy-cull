@@ -60,14 +60,24 @@ const (
 	immichLibraryHashBatch = 2000
 )
 
+// immichLibraryHashFor is how long one pass hashes at most: a batch of long
+// videos on a busy disk would otherwise keep Immich unasked for hours.
+var immichLibraryHashFor = 2 * time.Minute
+
 // ImmichLibraryConfig is how Cull reaches one Immich user's library. Key is
 // that user's API key, read from the environment by the caller and never
 // logged, printed or stored. Prefix is the folder as Immich records it, such
 // as /data/library/<user id>.
+//
+// MoveLedger is the ledger of the server's copy of archive files into the
+// library, and MoveArchive the archive folder as it names files; see
+// immich_ledger.go. Both are optional, and go together.
 type ImmichLibraryConfig struct {
-	URL    string
-	Key    string
-	Prefix string
+	URL         string
+	Key         string
+	Prefix      string
+	MoveLedger  string
+	MoveArchive string
 }
 
 // ImmichLibrary keeps the immich source in step with Immich.
@@ -76,6 +86,7 @@ type ImmichLibrary struct {
 	s      *Store
 	prefix string
 	roots  MediaRoots
+	ledger *immichMoveLedger
 	now    func() time.Time
 }
 
@@ -106,7 +117,11 @@ func NewImmichLibrary(s *Store, cfg ImmichLibraryConfig, roots MediaRoots) (*Imm
 	if roots.Immich == "" {
 		return nil, fmt.Errorf("-immich-media is needed with IMMICH_LIBRARY_KEY: the same folder, mounted read-only")
 	}
-	return &ImmichLibrary{immichClient: client, s: s, prefix: prefix, roots: roots, now: time.Now}, nil
+	ledger, err := newImmichMoveLedger(cfg.MoveLedger, cfg.MoveArchive)
+	if err != nil {
+		return nil, err
+	}
+	return &ImmichLibrary{immichClient: client, s: s, prefix: prefix, roots: roots, ledger: ledger, now: time.Now}, nil
 }
 
 // Run looks at Immich now and every couple of minutes until ctx ends.
@@ -192,6 +207,19 @@ func (l *ImmichLibrary) Pass(ctx context.Context) error {
 	catalogued, err := l.s.catalogueImmichItems(ctx, !first)
 	if err != nil {
 		return err
+	}
+	// The ledger only spares reads, so a ledger that cannot be read leaves the
+	// archive files to be hashed here, as without one.
+	if _, err = l.readMoveLedger(ctx, full); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		log.Printf("immich library: %v", err)
+	}
+	if fromLedger, e := l.s.pairFromMoveLedger(ctx); e != nil {
+		return e
+	} else if fromLedger > 0 {
+		log.Printf("immich library: took the SHA-1 of %d archive files from the move ledger", fromLedger)
 	}
 	paired, err := l.pair(ctx)
 	if err != nil {
@@ -543,9 +571,10 @@ func (s *Store) catalogueImmichItems(ctx context.Context, announce bool) (bool, 
 	return changed, tx.Commit()
 }
 
-// pair hashes the archive files that share a size with an Immich item, then
-// anchors each item with the same bytes as an archive file to it. It reports
-// whether any item's place on the pages changed.
+// pair hashes the archive files that share a size with an Immich item, for a
+// couple of minutes at most, then anchors each item with the same bytes as an
+// archive file to it. It reports whether any item's place on the pages
+// changed.
 func (l *ImmichLibrary) pair(ctx context.Context) (bool, error) {
 	rows, err := l.s.read.QueryContext(ctx, `SELECT DISTINCT a.id,a.relative_path,a.size_bytes FROM immich_items i
 	  JOIN assets a ON a.source_id='archive' AND a.size_bytes=i.size_bytes
@@ -569,7 +598,11 @@ func (l *ImmichLibrary) pair(ctx context.Context) (bool, error) {
 	if err = rows.Close(); err != nil {
 		return false, err
 	}
+	started := time.Now()
 	for _, t := range targets {
+		if time.Since(started) >= immichLibraryHashFor {
+			break
+		}
 		sum, mtime, _ := sha1File(ctx, l.roots, t)
 		if ctx.Err() != nil {
 			return false, ctx.Err()
@@ -587,6 +620,11 @@ func (l *ImmichLibrary) pair(ctx context.Context) (bool, error) {
 // immichShown is true of an asset a that is an Immich item the pages show as
 // a picture of its own: not a copy of an archive file, and known not to be.
 const immichShown = `(a.source_id='immich' AND a.anchor_id IS NULL AND EXISTS(SELECT 1 FROM immich_items si WHERE si.asset_id=a.id AND si.settled=1))`
+
+// immichHidden is true of an asset a that is an Immich item the pages do not
+// show: a copy of an archive file, or one not yet known not to be. Nothing is
+// worked out from its pixels or footage, which only a shown picture needs.
+const immichHidden = `(a.source_id='immich' AND NOT ` + immichShown + `)`
 
 // sameArchiveSize is the archive files that could hold the same bytes as the
 // Immich item i: on disk and of its size.
@@ -660,6 +698,14 @@ func (s *Store) anchorImmichItems(ctx context.Context, now time.Time) (bool, err
 	}
 	if err = recordArrivalsTx(ctx, tx, arrivals, now); err != nil {
 		return false, err
+	}
+	carried, err := carryDecisionsTx(ctx, tx, now)
+	if err != nil {
+		return false, err
+	}
+	if carried > 0 {
+		log.Printf("immich library: %d pictures took over the choices made on archive files that left", carried)
+		changed = true
 	}
 	return changed, tx.Commit()
 }
