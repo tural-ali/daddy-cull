@@ -92,7 +92,12 @@ func Open(path string) (*Store, error) {
 	if app != applicationID && (app != 0 || tables != 0) {
 		return fail(fmt.Errorf("refusing unknown database: use a separate scale-lab database"))
 	}
-	if _, err = w.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;"); err != nil {
+	// Sorts too big for the page cache, as when an upgrade indexes every
+	// asset, spill into temporary files. The writer runs on a read-only
+	// filesystem with no writable /tmp, where such a file cannot be made and
+	// the upgrade fails as a disk I/O error, so they are kept in memory. This
+	// connection is the only one that writes, and it stays open.
+	if _, err = w.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY;"); err != nil {
 		return fail(err)
 	}
 	if app == applicationID && version == 1 {

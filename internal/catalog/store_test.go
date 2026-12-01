@@ -125,3 +125,16 @@ func TestVersion10CatalogueKeepsArrivalsUnseen(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The writer has no writable /tmp, so an upgrade's big sorts must not need a
+// temporary file: the writing connection keeps them in memory.
+func TestWritesKeepTemporaryDataInMemory(t *testing.T) {
+	s := testStore(t)
+	var store int
+	if err := s.write.QueryRow("PRAGMA temp_store").Scan(&store); err != nil {
+		t.Fatal(err)
+	}
+	if store != 2 {
+		t.Fatalf("temp_store=%d, want 2 (memory)", store)
+	}
+}
